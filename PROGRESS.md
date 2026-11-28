@@ -130,6 +130,7 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 - Public-event transcript formatting and parameterized/tokenized FTS5 query construction.
 - Temporary development-only debug UI for creating mock matches, viewing test assignments, driving game actions, inspecting persistent logs, writing/searching transcript entries, and reviewing completed replay snapshots.
 - Quest action controls allow Evil players to choose either Success or Fail while Good players remain limited to Success.
+- Transcript search snippets display the author separately and highlight message matches without bracket characters.
 - Debug endpoints are mounted only when `NODE_ENV` is not `production`.
 - Backend binds to loopback by default so the temporary role-revealing debugger is not exposed to the LAN by default.
 - Isolated persistence, migration, replay-after-reopen, search, redaction, event-dispatch, and debug-route tests.
@@ -176,6 +177,7 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 - The debug UI uses manual mock actions; autonomous agents, public conversation scheduling, and the final spectator UI belong to later phases.
 - Event dispatch is synchronous with engine actions. A database/broadcast error is surfaced to the caller; persistent state does not yet support resuming an interrupted action.
 - The debug UI previously disabled Success for Evil players despite engine support; both choices are now available, and the debug API regression test covers an Evil Success followed by an Evil Fail.
+- Transcript search previously rendered the author again inside bracket-marked snippets; snippets now use message content with inline visual highlighting.
 - No bugs are currently known from automated tests. The user has noted that additional issues may appear once the final UI and simulated matches are available.
 
 **Status:** Awaiting user testing.
@@ -206,6 +208,7 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 | Temporary debug UI reveals roles and must not be deployed | High | Phase 4 | Debug endpoints disabled under `NODE_ENV=production`; local-only |
 | In-progress games are not restored after server restart | Medium | Phase 4 | Outstanding; only durable records and replay are available |
 | Evil quest action choices in the debugger | Medium | Phase 4 | Fixed: Evil can now submit either Success or Fail; API regression test added |
+| Transcript search duplicated author in bracketed snippets | Low | Phase 4 | Fixed: message-only snippets use inline visual match highlighting |
 | Engine private-information lookup is not an authenticated player endpoint | Medium | Phase 3 / Phase 5 | Future agent/API layer must restrict access |
 | Final configuration/spectator UI and agent communication are not implemented | Informational | Phase 7 | Deferred by scope |
 | Manual testing for Phase 4 remains outstanding | Medium | Phase 4 | Awaiting user testing |

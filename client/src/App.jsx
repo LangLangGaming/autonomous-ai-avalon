@@ -431,7 +431,7 @@ function App() {
                       {(searchResults.length ? searchResults : transcript).map((entry) => (
                         <li key={entry.id ?? `${entry.sequence}-${entry.matchId}`} className="rounded border border-slate-800 p-2">
                           {entry.author && <strong className="mr-2 text-cyan-300">{entry.author}</strong>}
-                          {entry.snippet ?? entry.content}
+                          {entry.snippet ? renderSearchSnippet(entry.snippet) : entry.content}
                         </li>
                       ))}
                     </ol>
@@ -464,6 +464,37 @@ function App() {
       </div>
     </main>
   )
+}
+
+function renderSearchSnippet(snippet) {
+  const parts = []
+  let highlighted = false
+  let start = 0
+
+  while (start < snippet.length) {
+    const marker = highlighted ? '\u0002' : '\u0001'
+    const markerIndex = snippet.indexOf(marker, start)
+    const end = markerIndex === -1 ? snippet.length : markerIndex
+    const text = snippet.slice(start, end)
+
+    if (text) {
+      parts.push(
+        highlighted ? (
+          <mark key={parts.length} className="rounded bg-amber-300 px-0.5 font-semibold text-slate-950">
+            {text}
+          </mark>
+        ) : (
+          text
+        ),
+      )
+    }
+
+    if (markerIndex === -1) break
+    highlighted = !highlighted
+    start = markerIndex + 1
+  }
+
+  return parts
 }
 
 function Panel({ title, icon: Icon, children }) {

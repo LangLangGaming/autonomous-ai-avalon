@@ -124,6 +124,7 @@ Run the app with `npm run dev`, then open http://localhost:5173. The temporary d
 The debug API is rooted at `/api/debug` and supports match listing/creation, public state, test-only role assignments, events, transcript, search, actions, and completed replays. Public state, event payloads, transcript records, and replay snapshots do not contain player-to-role assignments.
 
 During quest actions, Good players can submit Success; Evil players can submit either Success or Fail.
+Transcript search snippets show the author separately from the message and highlight matches inline.
 
 Engine events and state snapshots are durable, but active engine objects are not restored after a server restart. Historical records and completed replays survive restarts; an in-progress match cannot currently continue after restart.
 

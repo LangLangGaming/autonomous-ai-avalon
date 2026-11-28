@@ -181,7 +181,7 @@ describe('SQLite migrations and match repository', () => {
         id: 'search-match',
       })
       harness.repository.appendPublicMessage('search-match', {
-        author: 'Player 2',
+        author: 'SpeakerLabel',
         content: 'I suspect Player 4 because the second quest failed.',
       })
       harness.service.getActiveEngine('search-match').proposeTeam('Player 1', [
@@ -192,7 +192,11 @@ describe('SQLite migrations and match repository', () => {
       expect(harness.repository.searchHistory('second quest')).toHaveLength(1)
       expect(harness.repository.searchHistory('team proposed', { matchId: 'search-match' }))
         .toHaveLength(1)
-      expect(harness.repository.searchHistory('suspect Player 4')[0].author).toBe('Player 2')
+      const messageSearch = harness.repository.searchHistory('suspect Player 4')[0]
+      expect(messageSearch.author).toBe('SpeakerLabel')
+      expect(messageSearch.snippet).toContain('\u0001suspect\u0002')
+      expect(messageSearch.snippet).not.toContain('SpeakerLabel')
+      expect(harness.repository.searchHistory('SpeakerLabel')).toEqual([])
       expect(harness.repository.searchHistory('" OR *')).toEqual([])
       expect(() => harness.repository.searchHistory('quest', { limit: 101 })).toThrow(
         RangeError,

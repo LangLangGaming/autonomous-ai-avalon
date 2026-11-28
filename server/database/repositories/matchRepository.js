@@ -195,13 +195,14 @@ export class MatchRepository {
     const expression = buildFtsExpression(query)
     if (!expression) return []
     if (matchId !== undefined) assertMatchId(matchId)
+    const contentExpression = `content : (${expression})`
 
     const sql = `
       SELECT transcript.id, transcript.match_id AS matchId,
              transcript.source_event_sequence AS eventSequence,
              transcript.entry_type AS type, transcript.author, transcript.content,
              transcript.created_at AS createdAt,
-             snippet(public_transcript_fts, 1, '[', ']', ' … ', 12) AS snippet
+             snippet(public_transcript_fts, 0, char(1), char(2), ' … ', 12) AS snippet
       FROM public_transcript_fts
       JOIN public_transcript AS transcript ON transcript.id = public_transcript_fts.rowid
       WHERE public_transcript_fts MATCH ?
@@ -211,8 +212,8 @@ export class MatchRepository {
     `
     const parameters =
       matchId === undefined
-        ? [expression, limit]
-        : [expression, matchId, limit]
+        ? [contentExpression, limit]
+        : [contentExpression, matchId, limit]
     return this.database.prepare(sql).all(...parameters)
   }
 
