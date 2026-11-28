@@ -14,7 +14,7 @@ A React and Express foundation for the incremental implementation of an autonomo
 - Vitest
 - Lucide React
 
-Only Phase 1 development foundation functionality is implemented.
+Phase 1 and the Phase 2 configuration, role-information, and balance-analysis domain foundation are implemented. The match-creation interface and game engine are not yet implemented.
 
 ## Installation
 
@@ -53,7 +53,7 @@ npm run dev:client
 
 ## Test
 
-Run all automated foundation tests:
+Run all automated tests:
 
 ```powershell
 npm test
@@ -65,6 +65,43 @@ Run focused suites:
 npm run test:server
 npm run build
 ```
+
+## Phase 2 configuration domain
+
+The backend domain modules can be used without starting the frontend or an LLM:
+
+- `server/engine/roles.js` defines supported roles, alignments, and metadata.
+- `server/configuration/presets.js` provides faction defaults, quest team sizes, and `createDefaultConfiguration(playerCount)`.
+- `server/configuration/configurationValidator.js` exports `validateConfiguration(configuration)`.
+- `server/configuration/balanceAnalyser.js` exports `analyseConfiguration(configuration)`.
+- `server/engine/roleInformation.js` exports `getPrivateRoleInformation(assignments, playerId)`, which returns only the requested player's private view.
+
+Configurations use role IDs from `roles.js` and this shape:
+
+```js
+{
+  playerCount: 5,
+  goodCount: 3,
+  evilCount: 2,
+  roleCounts: {
+    merlin: 1,
+    percival: 1,
+    loyalServant: 1,
+    assassin: 1,
+    morgana: 1,
+    mordred: 0,
+    minion: 0,
+    oberon: 0
+  },
+  rules: { assassination: true }
+}
+```
+
+By default, the special roles Merlin, Percival, Assassin, Morgana, Mordred, and Oberon are unique. Optional `roleMultiplicity` limits can override those defaults, using a role ID mapped to a non-negative maximum count or `null` for no cap. The default assassination rule requires exactly one Merlin and Assassin. The validator rejects invalid configurations without changing them. The balance analyser returns `VALID`, `VALID WITH WARNINGS`, or `INVALID`; its warnings are heuristics, not mathematical balance guarantees.
+
+## Phase 2 scope limits
+
+Configuration and role information are domain modules only; they are not yet exposed through an API or match-creation UI. Role information must be requested separately for each player and is not broadcast or persisted. Game setup, random role assignment, victory enforcement, and match execution are later-phase work.
 
 ## Environment variables
 
