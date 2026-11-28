@@ -55,4 +55,12 @@ describe('development foundation', () => {
     expect(pong.pong).toBe('hello')
     socket.close()
   })
+
+  it('serves the Socket.IO polling handshake alongside Express routes', async () => {
+    const response = await fetch(
+      `http://127.0.0.1:${port}/socket.io/?EIO=4&transport=polling`,
+    )
+    expect(response.status).toBe(200)
+    expect(await response.text()).toMatch(/^0\{/)
+  })
 })

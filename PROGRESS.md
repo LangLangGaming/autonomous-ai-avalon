@@ -2,7 +2,7 @@
 
 **Project:** Autonomous AI Avalon  
 **Specification:** `PROJECT_SPEC.md`  
-**Current phase:** Phase 2 — Configuration, Roles and Balance Analyser  
+**Current phase:** Phase 4 — Events and Persistence
 **Overall status:** Awaiting user testing
 
 ---
@@ -12,9 +12,9 @@
 | Phase | Description | Status |
 |---|---|---|
 | 1 | Development Foundation | Passed |
-| 2 | Configuration, Roles and Balance Analyser | Awaiting user testing |
-| 3 | Complete Game Engine | Not started |
-| 4 | Events and Persistence | Not started |
+| 2 | Configuration, Roles and Balance Analyser | Passed |
+| 3 | Complete Game Engine | Passed |
+| 4 | Events and Persistence | Awaiting user testing |
 | 5 | Agent Framework | Not started |
 | 6 | Local AI Integration | Not started |
 | 7 | Communication and Spectator UI | Not started |
@@ -71,14 +71,112 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 - Inspect per-player role-information outputs and confirm they contain only the requested player's private view and the expected identities.
 - Confirm balance warnings include clear explanations and suggested adjustments.
 
-**User manual test results:** Not yet confirmed.
+**User manual test results:** User reported no errors to flag so far and approved proceeding. This does not imply the project is bug-free.
 
 **Known limitations / incomplete work:**
 - The configuration modules are not wired into an HTTP API or frontend match-creation screen; that interface is Phase 7.
-- There is no game setup, random role assignment, victory enforcement, or match execution; these belong to later phases.
-- Balance analysis is rule-based and heuristic, not a mathematical guarantee of fairness.
+- Configuration and balance analysis remain heuristic, not a mathematical guarantee of fairness.
 - Role information is a per-player domain function, not yet integrated with agents or persisted private memories.
 - No additional bugs are known from the automated tests; testing does not establish that the project is bug-free.
+
+**Status:** Passed.
+
+### Phase 3 — Complete Game Engine
+
+**Implemented:**
+- Provider-independent in-memory engine with encapsulated authoritative state and validated role assignment.
+- Server-side state transitions for team proposal, voting, quest actions, assassination, and match completion.
+- Leadership rotation, majority voting, five consecutive rejected-team limit, quest score tracking, and faction victory conditions.
+- Quest team sizes and failure thresholds taken from the Phase 2 tables, including the 7+ player Quest 4 two-Fail threshold.
+- Action validation for player/leader eligibility, phases, team composition, duplicate votes/actions, Good quest actions, and Assassin targeting.
+- Public state snapshots and generated events omit role assignments and individual quest action identities; private role information remains a per-player request.
+- Deterministic role shuffling can be injected for tests; production creation uses a cryptographic shuffle.
+
+**Files created or modified:**
+- `server/engine/actionValidator.js`
+- `server/engine/gameEngine.js`
+- `server/engine/gameState.js`
+- `server/engine/rules.js`
+- `server/tests/gameEngine.test.js`
+- `README.md`
+- `PROGRESS.md`
+
+**Automated tests:** `npm test` — 3 test files passed, 39 tests passed, 0 failed. Engine coverage includes deterministic complete matches at all supported player counts.
+
+**Build:** `npm run build` — passed.
+
+**Manual tests required:**
+- Start the application with `npm run dev`; confirm the Phase 1 frontend/backend connections still work.
+- Use the `GameEngine` API described in README or run the focused engine tests to create a match, propose/vote on a team, submit quest actions, and inspect public state.
+- Verify publicly returned state/events contain no role assignments.
+- Exercise both assassination outcomes and the five-rejected-team ending.
+
+**User manual test results:** User reported no errors and completed manual testing before approving Phase 4. The user explicitly cautioned that this does not mean the project is bug-free; additional issues may surface with the UI.
+
+**Known limitations / incomplete work:**
+- There is no HTTP action API, spectator UI, discussion phase, or agent integration; those are later phases.
+- `getPlayerPrivateInformation(playerId)` is a domain-level helper, not an authenticated user endpoint. Future agent/API layers must restrict access to the matching player.
+- No bugs are currently known from automated tests; this is not a claim that the project is bug-free.
+
+**Status:** Passed.
+
+### Phase 4 — Events and Persistence
+
+**Implemented:**
+- Ordered, idempotent SQLite migration runner and schema for matches, private player-role rows, generated events, public state snapshots, transcript entries, and FTS5 indexing.
+- `MatchRepository` for transactional match creation, ordered event persistence, transcript writes, history search, public snapshots, and completed replay retrieval.
+- Synchronous `EventBus` and `EventDispatcher`; events persist before optional Socket.IO room broadcast.
+- Engine integration that publishes new public event envelopes and public-state snapshots without exposing role assignments.
+- Public-event transcript formatting and parameterized/tokenized FTS5 query construction.
+- Temporary development-only debug UI for creating mock matches, viewing test assignments, driving game actions, inspecting persistent logs, writing/searching transcript entries, and reviewing completed replay snapshots.
+- Quest action controls allow Evil players to choose either Success or Fail while Good players remain limited to Success.
+- Debug endpoints are mounted only when `NODE_ENV` is not `production`.
+- Backend binds to loopback by default so the temporary role-revealing debugger is not exposed to the LAN by default.
+- Isolated persistence, migration, replay-after-reopen, search, redaction, event-dispatch, and debug-route tests.
+
+**Files created or modified:**
+- `server/database/database.js`
+- `server/database/migrations/001_events_and_persistence.sql`
+- `server/database/repositories/matchRepository.js`
+- `server/events/eventBus.js`
+- `server/events/eventDispatcher.js`
+- `server/events/eventTypes.js`
+- `server/events/publicEventText.js`
+- `server/engine/gameEngine.js`
+- `server/engine/matchService.js`
+- `server/api/routes/debug.js`
+- `server/index.js`
+- `server/tests/persistence.test.js`
+- `server/tests/foundation.test.js`
+- `client/src/App.jsx`
+- `client/index.html`
+- `.env.example`
+- `README.md`
+- `PROGRESS.md`
+
+**Automated tests:** `npm test` — 4 test files passed, 50 tests passed, 0 failed.
+
+**Build:** `npm run build` — passed.
+
+**Implementation smoke test:** The integrated browser loaded the debugger, created a persisted match, displayed role assignments only in the debug view, submitted a team proposal, and advanced through approval to quest actions. The backend health check, debug API, and Socket.IO polling handshake responded successfully.
+
+**Manual tests required:**
+- Start the app with `npm run dev`, open http://localhost:5173, and confirm backend, SQLite, and Socket.IO statuses.
+- Create a mock match; drive team proposal, votes, quest actions, and a completed match in the temporary debugger.
+- Confirm each action appears in the persistent event log and survives a server restart as a historical record.
+- Add a transcript entry, search for words in it and in game events, and verify FTS5 results.
+- Load a completed match replay and inspect the state snapshots/event sequence.
+- Confirm private role assignments are clearly labeled as debug-only, absent from public snapshots/events/transcripts/replay, and debug API returns 404 with `NODE_ENV=production`.
+
+**User manual test results:** Not yet confirmed.
+
+**Known limitations / incomplete work:**
+- Completed records and replay survive restarts, but live in-memory engine instances are not restored; an in-progress match cannot continue after a restart.
+- The temporary debug UI exposes private roles for local testing and must not be deployed. Debug endpoints are disabled in production mode.
+- The debug UI uses manual mock actions; autonomous agents, public conversation scheduling, and the final spectator UI belong to later phases.
+- Event dispatch is synchronous with engine actions. A database/broadcast error is surfaced to the caller; persistent state does not yet support resuming an interrupted action.
+- The debug UI previously disabled Success for Evil players despite engine support; both choices are now available, and the debug API regression test covers an Evil Success followed by an Evil Fail.
+- No bugs are currently known from automated tests. The user has noted that additional issues may appear once the final UI and simulated matches are available.
 
 **Status:** Awaiting user testing.
 
@@ -95,26 +193,37 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 | Use role-count configurations and explicit default faction/quest tables | Supports configuration validation without hardcoding role compositions into game logic | 2026-11-28 | `server/configuration/`, `server/engine/roles.js` |
 | Use optional `roleMultiplicity` caps with role-specific defaults | Special roles default to unique while allowing deliberate configuration overrides | 2026-11-28 | `server/configuration/configurationValidator.js` |
 | Generate role information for one requested player per call | Reduces the chance of exposing an aggregate map of hidden information | 2026-11-28 | `server/engine/roleInformation.js` |
+| Keep authoritative game state in a private `GameEngine` field and expose role-free snapshots/events | Protects hidden assignments from public state consumers while keeping rules provider-independent | 2026-11-28 | `server/engine/gameEngine.js` |
+| Inject a role shuffler for deterministic tests; use `node:crypto` shuffle by default | Enables reproducible unit tests without weakening normal game setup | 2026-11-28 | `server/engine/gameEngine.js` |
+| Store role assignments separately from public match snapshots and transcript | Keeps private match data out of public match/event/replay APIs | 2026-11-28 | `server/database/migrations/001_events_and_persistence.sql`, repositories |
+| Persist events and snapshots transactionally; build replay from ordered public snapshots/events | Makes history durable without storing authoritative private state in replay payloads | 2026-11-28 | `server/database/repositories/matchRepository.js` |
+| Gate temporary role-revealing debugger endpoints outside production | Enables local testing/logging while avoiding accidental spectator/private-role exposure | 2026-11-28 | `server/api/routes/debug.js`, `server/index.js` |
 
 ## Known issues
 
 | Issue | Severity | Affected phase | Status |
 |---|---|---|---|
-| No configuration API or match-creation UI | Informational | Phase 2 / Phase 7 | Deferred by scope |
-| No game engine, role assignment execution, agent system, or victory enforcement | Informational | Later phases | Not implemented |
-| Manual testing for Phase 2 remains outstanding | Medium | Phase 2 | Awaiting user testing |
+| Temporary debug UI reveals roles and must not be deployed | High | Phase 4 | Debug endpoints disabled under `NODE_ENV=production`; local-only |
+| In-progress games are not restored after server restart | Medium | Phase 4 | Outstanding; only durable records and replay are available |
+| Evil quest action choices in the debugger | Medium | Phase 4 | Fixed: Evil can now submit either Success or Fail; API regression test added |
+| Engine private-information lookup is not an authenticated player endpoint | Medium | Phase 3 / Phase 5 | Future agent/API layer must restrict access |
+| Final configuration/spectator UI and agent communication are not implemented | Informational | Phase 7 | Deferred by scope |
+| Manual testing for Phase 4 remains outstanding | Medium | Phase 4 | Awaiting user testing |
 
 ## User testing log
 
 | Date | Phase | Test | Result | Notes |
 |---|---|---|---|---|
 | 2026-11-28 | Phase 1 | Manual testing completed | User reported no issues encountered | Does not imply the project is free of bugs |
-| Pending | Phase 2 | Manual testing | Not yet confirmed | Awaiting user |
+| 2026-11-28 | Phase 2 | Manual console testing / review | User reported no errors to flag so far | User explicitly noted this does not establish that the project is bug-free |
+| 2026-11-28 | Phase 3 | Manual engine testing | User reported no errors; approved Phase 4 | User reiterated that approval is not a claim of being bug-free |
+| Pending | Phase 4 | Manual persistence/debug UI testing | Not yet confirmed | Awaiting user |
+| 2026-11-29 | Phase 4 | Evil quest action controls | Automated regression coverage passes; user retest pending | Evil players can now choose Success or Fail in the debugger |
 
 Only mark a manual test as passed after the user confirms it.
 
 ## Next authorised action
 
-Wait for the user to complete Phase 2 manual testing and explicitly approve Phase 3. Do not start Phase 3 automatically.
+Wait for the user to complete Phase 4 manual testing and explicitly approve Phase 5. Do not start Phase 5 automatically.
 
 **Important:** Completion of implementation and automated tests does not automatically mean completion of user testing.

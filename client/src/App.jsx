@@ -1,53 +1,489 @@
-﻿import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { io } from 'socket.io-client'
-import { Activity, Database, Radio } from 'lucide-react'
+import {
+  Activity,
+  Archive,
+  Database,
+  FileSearch,
+  Flag,
+  Play,
+  Radio,
+  RefreshCw,
+  Send,
+  ShieldAlert,
+} from 'lucide-react'
+
+async function requestJson(path, options) {
+  const response = await fetch(path, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  })
+  const data = await response.json()
+  if (!response.ok) {
+    throw new Error(data.error || `Request failed (${response.status})`)
+  }
+  return data
+}
 
 function App() {
   const [health, setHealth] = useState(null)
   const [socketStatus, setSocketStatus] = useState('connecting')
+  const [matches, setMatches] = useState([])
+  const [match, setMatch] = useState(null)
+  const [assignments, setAssignments] = useState([])
+  const [events, setEvents] = useState([])
+  const [transcript, setTranscript] = useState([])
+  const [replay, setReplay] = useState(null)
+  const [playerCount, setPlayerCount] = useState(5)
+  const [selectedPlayers, setSelectedPlayers] = useState([])
+  const [targetId, setTargetId] = useState('')
+  const [entryText, setEntryText] = useState('')
+  const [searchText, setSearchText] = useState('')
+  const [searchResults, setSearchResults] = useState([])
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const selectedMatchId = match?.id
+
+  const refreshMatches = useCallback(async () => {
+    const data = await requestJson('/api/debug/matches')
+    setMatches(data.matches)
+  }, [])
+
+  const refreshMatch = useCallback(async (matchId) => {
+    if (!matchId) return
+    const [matchData, assignmentData, eventData, transcriptData] = await Promise.all([
+      requestJson(`/api/debug/matches/${matchId}`),
+      requestJson(`/api/debug/matches/${matchId}/assignments`),
+      requestJson(`/api/debug/matches/${matchId}/events`),
+      requestJson(`/api/debug/matches/${matchId}/transcript`),
+    ])
+    setMatch(matchData.match)
+    setAssignments(assignmentData.assignments)
+    setEvents(eventData.events)
+    setTranscript(transcriptData.transcript)
+    setSelectedPlayers((current) =>
+      current.filter((id) => matchData.match.state?.proposedTeam?.playerIds.includes(id)),
+    )
+    setError('')
+    await refreshMatches()
+  }, [refreshMatches])
 
   useEffect(() => {
-    fetch('/api/health')
-      .then((response) => response.json())
-      .then(setHealth)
-      .catch(() => setHealth({ status: 'error' }))
+    let active = true
+    async function loadInitialData() {
+      try {
+        const [status] = await Promise.all([
+          requestJson('/api/health'),
+          refreshMatches(),
+        ])
+        if (active) setHealth(status)
+      } catch (cause) {
+        if (active) setError(cause.message)
+      }
+    }
 
+    loadInitialData()
+    return () => {
+      active = false
+    }
+  }, [refreshMatches])
+
+  useEffect(() => {
     const socket = io()
     socket.on('connect', () => setSocketStatus('connected'))
     socket.on('disconnect', () => setSocketStatus('disconnected'))
     socket.on('foundation:status', () => setSocketStatus('connected'))
+    socket.on('match:event', ({ matchId }) => {
+      if (matchId === selectedMatchId) {
+        refreshMatch(matchId).catch((cause) => setError(cause.message))
+      }
+    })
+    socket.on('match:transcript', (entry) => {
+      if (entry.matchId === selectedMatchId) {
+        refreshMatch(selectedMatchId).catch((cause) => setError(cause.message))
+      }
+    })
+    if (selectedMatchId) {
+      socket.emit('match:subscribe', selectedMatchId, (result) => {
+        if (result?.error) setError(result.error)
+      })
+    }
     return () => socket.disconnect()
-  }, [])
+  }, [selectedMatchId, refreshMatch])
+
+  const questTeam = match?.state?.proposedTeam?.playerIds ?? []
+  const submittedActions = match?.state?.questActionsSubmitted ?? 0
+
+  async function perform(action) {
+    if (!match) return
+    setBusy(true)
+    try {
+      await requestJson(`/api/debug/matches/${match.id}/actions`, {
+        method: 'POST',
+        body: JSON.stringify(action),
+      })
+      await refreshMatch(match.id)
+    } catch (cause) {
+      setError(cause.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function createMatch() {
+    setBusy(true)
+    try {
+      const { match: created } = await requestJson('/api/debug/matches', {
+        method: 'POST',
+        body: JSON.stringify({ playerCount: Number(playerCount) }),
+      })
+      await refreshMatch(created.id)
+      setReplay(null)
+    } catch (cause) {
+      setError(cause.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function submitAllVotes(approve) {
+    if (!match) return
+    setBusy(true)
+    try {
+      const votesRemaining = assignments.length - match.state.votesSubmitted
+      for (const assignment of assignments.slice(0, votesRemaining)) {
+        await requestJson(`/api/debug/matches/${match.id}/actions`, {
+          method: 'POST',
+          body: JSON.stringify({
+            type: 'vote',
+            playerId: assignment.playerId,
+            approve,
+          }),
+        })
+      }
+      await refreshMatch(match.id)
+    } catch (cause) {
+      setError(cause.message)
+      await refreshMatch(match.id)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function addTranscriptEntry(event) {
+    event.preventDefault()
+    if (!match || !entryText.trim()) return
+    try {
+      await requestJson(`/api/debug/matches/${match.id}/transcript`, {
+        method: 'POST',
+        body: JSON.stringify({ author: 'Debug tester', content: entryText }),
+      })
+      setEntryText('')
+      await refreshMatch(match.id)
+    } catch (cause) {
+      setError(cause.message)
+    }
+  }
+
+  async function searchHistory(event) {
+    event.preventDefault()
+    try {
+      const data = await requestJson(
+        `/api/debug/history?q=${encodeURIComponent(searchText)}${match ? `&matchId=${encodeURIComponent(match.id)}` : ''}`,
+      )
+      setSearchResults(data.results)
+      setError('')
+    } catch (cause) {
+      setError(cause.message)
+    }
+  }
+
+  async function loadReplay(matchId) {
+    try {
+      const data = await requestJson(`/api/debug/matches/${matchId}/replay`)
+      setReplay(data.replay)
+      await refreshMatch(matchId)
+    } catch (cause) {
+      setError(cause.message)
+    }
+  }
+
+  function togglePlayer(playerId) {
+    setSelectedPlayers((current) =>
+      current.includes(playerId)
+        ? current.filter((id) => id !== playerId)
+        : [...current, playerId],
+    )
+  }
+
+  const currentPhase = match?.state?.phase
+  const currentLeader = match?.state?.leaderId
+  const assassin = assignments.find((assignment) => assignment.role === 'assassin')
+  const canReplay = match?.status === 'finished'
 
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100">
-      <div className="mx-auto flex min-h-screen max-w-3xl items-center px-6">
-        <section className="w-full rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-2xl">
-          <div className="mb-8 flex items-center gap-3">
-            <Activity className="text-cyan-400" aria-hidden="true" />
-            <h1 className="text-2xl font-semibold">Avalon Development Foundation</h1>
+      <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-8">
+        <header className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-3">
+              <Activity className="text-cyan-400" aria-hidden="true" />
+              <h1 className="text-2xl font-semibold">Avalon Event & Persistence Debugger</h1>
+            </div>
+            <p className="mt-2 text-sm text-slate-400">
+              Temporary development utility — debug roles are intentionally visible here.
+            </p>
           </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <StatusCard icon={Radio} label="Socket.IO" value={socketStatus} />
-            <StatusCard icon={Database} label="Backend" value={health?.status === 'ok' ? 'connected' : health?.status === 'error' ? 'error' : 'checking'} />
+          <div className="flex gap-3">
+            <StatusChip icon={Radio} label="Socket.IO" value={socketStatus} />
+            <StatusChip
+              icon={Database}
+              label="Backend / SQLite"
+              value={health?.status === 'ok' ? health.database : 'checking'}
+            />
           </div>
-          <pre className="mt-6 overflow-auto rounded-lg bg-slate-950 p-4 text-sm text-cyan-300">
-            {JSON.stringify(health, null, 2)}
-          </pre>
+        </header>
+
+        {error && (
+          <div role="alert" className="rounded-lg border border-rose-900 bg-rose-950/60 p-3 text-sm text-rose-200">
+            {error}
+          </div>
+        )}
+
+        <section className="grid gap-6 lg:grid-cols-[320px_1fr]">
+          <aside className="space-y-5">
+            <Panel title="Create a mock match" icon={Play}>
+              <label className="block text-sm text-slate-300" htmlFor="player-count">
+                Player count
+              </label>
+              <select
+                id="player-count"
+                className="mt-2 w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2"
+                value={playerCount}
+                onChange={(event) => setPlayerCount(event.target.value)}
+              >
+                {[5, 6, 7, 8, 9, 10].map((count) => (
+                  <option key={count} value={count}>{count} players</option>
+                ))}
+              </select>
+              <button className="primary-button mt-4 w-full" disabled={busy} onClick={createMatch}>
+                Create match
+              </button>
+            </Panel>
+
+            <Panel title="Saved matches" icon={Archive}>
+              <button className="mb-3 text-xs text-cyan-300 hover:text-cyan-200" onClick={() => refreshMatches().catch((cause) => setError(cause.message))}>
+                <RefreshCw className="mr-1 inline h-3 w-3" /> Refresh list
+              </button>
+              <ul className="space-y-2">
+                {matches.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      className={`w-full rounded-md border p-3 text-left text-sm ${match?.id === item.id ? 'border-cyan-600 bg-cyan-950/30' : 'border-slate-800 bg-slate-950 hover:border-slate-600'}`}
+                      onClick={() => refreshMatch(item.id).catch((cause) => setError(cause.message))}
+                    >
+                      <span className="block font-medium">{item.configuration.playerCount} players · {item.status}</span>
+                      <span className="mt-1 block truncate text-xs text-slate-500">{item.id}</span>
+                    </button>
+                  </li>
+                ))}
+                {matches.length === 0 && <li className="text-sm text-slate-500">No persisted matches yet.</li>}
+              </ul>
+            </Panel>
+          </aside>
+
+          <div className="space-y-6">
+            {match ? (
+              <>
+                <Panel title="Match state" icon={Flag}>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-sm text-slate-300">
+                      <span className="font-medium text-cyan-300">{match.id}</span>
+                      <span className="mx-2 text-slate-600">·</span>
+                      Phase: <strong>{currentPhase}</strong>
+                      <span className="mx-2 text-slate-600">·</span>
+                      Quest: <strong>{match.state.questNumber}</strong>
+                      <span className="mx-2 text-slate-600">·</span>
+                      Leader: <strong>{currentLeader}</strong>
+                    </div>
+                    <div className="text-sm">Good {match.state.scores.good} — Evil {match.state.scores.evil}</div>
+                  </div>
+                  <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                    {assignments.map((assignment) => (
+                      <div key={assignment.playerId} className="rounded-md border border-slate-800 bg-slate-950 p-3">
+                        <div className="flex justify-between gap-2">
+                          <span className="font-medium">{assignment.playerId}</span>
+                          {currentLeader === assignment.playerId && <span className="text-xs text-amber-300">LEADER</span>}
+                        </div>
+                        <div className={`mt-1 text-xs ${assignment.alignment === 'evil' ? 'text-rose-300' : 'text-emerald-300'}`}>
+                          {assignment.role} · {assignment.alignment}
+                        </div>
+                        {currentPhase === 'team_proposal' && (
+                          <label className="mt-2 block text-xs text-slate-400">
+                            <input
+                              className="mr-2 accent-cyan-500"
+                              type="checkbox"
+                              checked={selectedPlayers.includes(assignment.playerId)}
+                              onChange={() => togglePlayer(assignment.playerId)}
+                            />
+                            Select for team
+                          </label>
+                        )}
+                        {currentPhase === 'quest_actions' && questTeam.includes(assignment.playerId) && (
+                          <div className="mt-2 flex gap-2">
+                            <button
+                              className="small-button"
+                              disabled={busy}
+                              onClick={() => perform({ type: 'questAction', playerId: assignment.playerId, action: 'success' })}
+                            >
+                              Success
+                            </button>
+                            <button
+                              className="small-button border-rose-900 text-rose-200"
+                              disabled={busy || assignment.alignment !== 'evil'}
+                              onClick={() => perform({ type: 'questAction', playerId: assignment.playerId, action: 'fail' })}
+                            >
+                              Fail
+                            </button>
+                          </div>
+                        )}
+                        {currentPhase === 'quest_actions' && questTeam.includes(assignment.playerId) && (
+                          <span className="mt-2 block text-xs text-slate-500">
+                            Submissions: {submittedActions} / {questTeam.length}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  {currentPhase === 'team_proposal' && (
+                    <button
+                      className="primary-button mt-4"
+                      disabled={busy || selectedPlayers.length !== match.state.currentQuest.teamSize || selectedPlayers.length === 0}
+                      onClick={() => perform({ type: 'proposeTeam', playerId: currentLeader, playerIds: selectedPlayers })}
+                    >
+                      Propose selected team ({selectedPlayers.length}/{match.state.currentQuest.teamSize})
+                    </button>
+                  )}
+                  {currentPhase === 'team_voting' && (
+                    <div className="mt-4 flex flex-wrap items-center gap-3">
+                      <span className="text-sm text-slate-400">
+                        Proposed: {questTeam.join(', ')} · votes {match.state.votesSubmitted}/{assignments.length}
+                      </span>
+                      <button className="primary-button" disabled={busy} onClick={() => submitAllVotes(true)}>All approve</button>
+                      <button className="small-button" disabled={busy} onClick={() => submitAllVotes(false)}>All reject</button>
+                    </div>
+                  )}
+                  {currentPhase === 'assassination' && (
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      <select className="rounded-md border border-slate-700 bg-slate-950 px-3 py-2" value={targetId} onChange={(event) => setTargetId(event.target.value)}>
+                        <option value="">Select assassination target</option>
+                        {assignments.filter((item) => item.playerId !== assassin?.playerId).map((item) => (
+                          <option key={item.playerId} value={item.playerId}>{item.playerId}</option>
+                        ))}
+                      </select>
+                      <button className="primary-button" disabled={busy || !targetId} onClick={() => perform({ type: 'assassinate', playerId: assassin.playerId, targetId })}>
+                        Submit assassination
+                      </button>
+                    </div>
+                  )}
+                  {currentPhase === 'finished' && (
+                    <div className="mt-4 font-semibold text-emerald-300">
+                      {match.state.winner} wins · {match.state.endReason}
+                    </div>
+                  )}
+                </Panel>
+
+                <div className="grid gap-6 xl:grid-cols-2">
+                  <Panel title="Persisted event log" icon={Activity}>
+                    <ol className="max-h-80 space-y-2 overflow-auto text-sm">
+                      {events.map((event) => (
+                        <li key={event.sequence} className="rounded border border-slate-800 bg-slate-950 p-2">
+                          <span className="mr-2 text-cyan-400">#{event.sequence}</span>
+                          <span className="text-slate-300">{event.type}</span>
+                          <pre className="mt-1 whitespace-pre-wrap break-words text-xs text-slate-500">{JSON.stringify(event.payload)}</pre>
+                        </li>
+                      ))}
+                    </ol>
+                  </Panel>
+
+                  <Panel title="Public transcript & FTS5 search" icon={FileSearch}>
+                    <form className="flex gap-2" onSubmit={addTranscriptEntry}>
+                      <input
+                        className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
+                        value={entryText}
+                        onChange={(event) => setEntryText(event.target.value)}
+                        placeholder="Add a test transcript entry"
+                      />
+                      <button className="primary-button" type="submit" aria-label="Add transcript entry"><Send className="h-4 w-4" /></button>
+                    </form>
+                    <form className="mt-3 flex gap-2" onSubmit={searchHistory}>
+                      <input
+                        className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
+                        value={searchText}
+                        onChange={(event) => setSearchText(event.target.value)}
+                        placeholder="Search transcript history"
+                      />
+                      <button className="small-button" type="submit">Search</button>
+                    </form>
+                    <ol className="mt-3 max-h-52 space-y-2 overflow-auto text-xs">
+                      {(searchResults.length ? searchResults : transcript).map((entry) => (
+                        <li key={entry.id ?? `${entry.sequence}-${entry.matchId}`} className="rounded border border-slate-800 p-2">
+                          {entry.author && <strong className="mr-2 text-cyan-300">{entry.author}</strong>}
+                          {entry.snippet ?? entry.content}
+                        </li>
+                      ))}
+                    </ol>
+                  </Panel>
+                </div>
+
+                <Panel title="Replay" icon={Archive}>
+                  <button className="small-button" disabled={!canReplay} onClick={() => loadReplay(match.id)}>
+                    Load completed match replay
+                  </button>
+                  {!canReplay && <span className="ml-3 text-xs text-slate-500">Complete this match to enable replay.</span>}
+                  {replay && (
+                    <div className="mt-3 text-sm text-slate-300">
+                      Replay loaded: {replay.snapshots.length} snapshots, {replay.events.length} events.
+                      <pre className="mt-2 max-h-48 overflow-auto rounded bg-slate-950 p-3 text-xs">{JSON.stringify(replay.snapshots.map((item) => ({ sequence: item.sequence, phase: item.state.phase, quest: item.state.questNumber, scores: item.state.scores, winner: item.state.winner })), null, 2)}</pre>
+                    </div>
+                  )}
+                </Panel>
+              </>
+            ) : (
+              <Panel title="Debug workflow" icon={ShieldAlert}>
+                <p className="text-sm leading-6 text-slate-300">
+                  Create a match to exercise event persistence, transcript indexing, search, and replay. The temporary tester shows private role assignments and is disabled in production mode. Match snapshots, event payloads, and search results remain role-free.
+                </p>
+                <button className="primary-button mt-4" disabled={busy} onClick={createMatch}>Create default five-player match</button>
+              </Panel>
+            )}
+          </div>
         </section>
       </div>
     </main>
   )
 }
 
-function StatusCard({ icon: Icon, label, value }) {
+function Panel({ title, icon: Icon, children }) {
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950 p-4">
-      <Icon className="text-slate-400" aria-hidden="true" />
-      <div>
-        <div className="text-xs uppercase tracking-wide text-slate-500">{label}</div>
-        <div className="font-medium capitalize">{value}</div>
-      </div>
+    <section className="rounded-xl border border-slate-800 bg-slate-900 p-5 shadow-lg">
+      <h2 className="mb-4 flex items-center gap-2 font-semibold">
+        <Icon className="h-4 w-4 text-cyan-400" aria-hidden="true" />
+        {title}
+      </h2>
+      {children}
+    </section>
+  )
+}
+
+function StatusChip({ icon: Icon, label, value }) {
+  return (
+    <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-xs">
+      <Icon className="h-4 w-4 text-slate-400" aria-hidden="true" />
+      <span className="text-slate-500">{label}</span>
+      <span className="font-medium text-slate-200">{value}</span>
     </div>
   )
 }

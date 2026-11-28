@@ -14,7 +14,7 @@ A React and Express foundation for the incremental implementation of an autonomo
 - Vitest
 - Lucide React
 
-Phase 1 and the Phase 2 configuration, role-information, and balance-analysis domain foundation are implemented. The match-creation interface and game engine are not yet implemented.
+Phases 1–4 are implemented: development foundation, configuration and role analysis, the provider-independent game engine, and event persistence/history. The temporary development debugger is not the final match-creation or spectator interface. Agent framework and AI providers are not yet implemented.
 
 ## Installation
 
@@ -101,11 +101,36 @@ By default, the special roles Merlin, Percival, Assassin, Morgana, Mordred, and 
 
 ## Phase 2 scope limits
 
-Configuration and role information are domain modules only; they are not yet exposed through an API or match-creation UI. Role information must be requested separately for each player and is not broadcast or persisted. Game setup, random role assignment, victory enforcement, and match execution are later-phase work.
+Configuration and role information are domain modules only; they are not yet exposed through an API or match-creation UI. Role information must be requested separately for each player and is not broadcast or persisted.
+
+## Phase 3 game engine
+
+The in-memory game engine is independent of Express, SQLite, Socket.IO, and model providers:
+
+- `server/engine/gameEngine.js` exports `GameEngine` and `createGame(configuration, playerIds, options)`.
+- Create one engine per match using a configuration accepted by `validateConfiguration` and one unique player ID per configured player.
+- Actions are `proposeTeam(leaderId, playerIds)`, `submitVote(playerId, approve)`, `submitQuestAction(playerId, "success" | "fail")`, and `submitAssassination(assassinId, targetId)`.
+- `getPublicState()` returns a defensive public snapshot without roles. `getPlayerPrivateInformation(playerId)` returns only that player's role information. `getEvents()` returns the engine's in-memory public game events.
+- Invalid actions throw `GameActionError` with a stable `code` and a descriptive message.
+
+The engine securely shuffles the configured role list by default. Its optional `shuffle` constructor option is intended for deterministic tests; it must return exactly the same role composition it receives.
+
+## Phase 4 events, persistence, and temporary debug UI
+
+The backend runs ordered SQLite migrations at startup. Match records, private role assignments, generated game events, role-free public snapshots, and public transcript entries are persisted. Public history is indexed by SQLite FTS5. Completed matches expose a replay timeline containing ordered public events and state snapshots. Engine events are synchronously passed through `EventBus` and `EventDispatcher`, persisted before being broadcast to subscribed Socket.IO clients.
+
+Run the app with `npm run dev`, then open http://localhost:5173. The temporary debugger can create a mock match for 5–10 players, inspect the persisted event log, manually drive proposals/votes/quest actions/assassination, add searchable transcript entries, search match history, and load completed public replays. For test convenience only, the debug UI shows role assignments and provides an assignments endpoint; debug routes are not mounted when `NODE_ENV=production`. Do not deploy the temporary debug UI or enable debug routes in an untrusted environment.
+
+The debug API is rooted at `/api/debug` and supports match listing/creation, public state, test-only role assignments, events, transcript, search, actions, and completed replays. Public state, event payloads, transcript records, and replay snapshots do not contain player-to-role assignments.
+
+During quest actions, Good players can submit Success; Evil players can submit either Success or Fail.
+
+Engine events and state snapshots are durable, but active engine objects are not restored after a server restart. Historical records and completed replays survive restarts; an in-progress match cannot currently continue after restart.
 
 ## Environment variables
 
 - `PORT`: Express and Socket.IO port (default `3001`).
+- `HOST`: backend bind address (default `127.0.0.1`; loopback keeps the temporary role-revealing debugger local).
 - `CLIENT_ORIGIN`: allowed browser origin for Socket.IO (default `http://localhost:5173`).
 - `DATABASE_PATH`: SQLite database file path (default `./data/avalon.db`).
 

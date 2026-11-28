@@ -1,0 +1,160 @@
+import express from 'express'
+import { createDefaultConfiguration } from '../../configuration/presets.js'
+import { GameActionError } from '../../engine/actionValidator.js'
+
+function sendError(response, error) {
+  const status =
+    error instanceof GameActionError || error instanceof TypeError
+      ? 400
+      : error.code === 'MATCH_NOT_FOUND'
+        ? 404
+        : error.code === 'MATCH_NOT_FINISHED'
+          ? 409
+          : 500
+  response.status(status).json({
+    error: error.message,
+    code: error.code ?? 'DEBUG_REQUEST_FAILED',
+  })
+}
+
+function requireMatch(matchService, matchId, response) {
+  const match = matchService.getPublicMatch(matchId)
+  if (!match) {
+    response.status(404).json({ error: `Unknown match ID: ${matchId}.` })
+    return null
+  }
+  return match
+}
+
+export function createDebugRouter({
+  matchService,
+  repository,
+  broadcastTranscript = () => {},
+}) {
+  if (!matchService || !repository) {
+    throw new TypeError('Debug router requires match service and repository dependencies.')
+  }
+
+  const router = express.Router()
+
+  router.get('/matches', (_request, response) => {
+    response.json({ matches: matchService.listMatches() })
+  })
+
+  router.post('/matches', (request, response) => {
+    try {
+      const playerCount = request.body?.playerCount ?? request.body?.configuration?.playerCount ?? 5
+      const configuration =
+        request.body?.configuration ?? createDefaultConfiguration(playerCount)
+      const playerIds = Array.from(
+        { length: configuration.playerCount },
+        (_, index) => `Player ${index + 1}`,
+      )
+      const match = matchService.createMatch(configuration, playerIds)
+      response.status(201).json({ match })
+    } catch (error) {
+      sendError(response, error)
+    }
+  })
+
+  router.get('/history', (request, response) => {
+    try {
+      const matches = request.query.matchId
+        ? { matchId: request.query.matchId }
+        : {}
+      response.json({
+        results: repository.searchHistory(request.query.q ?? '', matches),
+      })
+    } catch (error) {
+      sendError(response, error)
+    }
+  })
+
+  router.get('/matches/:matchId', (request, response) => {
+    const match = requireMatch(matchService, request.params.matchId, response)
+    if (match) response.json({ match })
+  })
+
+  router.get('/matches/:matchId/assignments', (request, response) => {
+    if (!requireMatch(matchService, request.params.matchId, response)) return
+    response.json({
+      assignments: repository.getPrivateAssignments(request.params.matchId),
+      debugOnly: true,
+    })
+  })
+
+  router.get('/matches/:matchId/events', (request, response) => {
+    if (!requireMatch(matchService, request.params.matchId, response)) return
+    response.json({
+      events: repository.getEvents(request.params.matchId, {
+        afterSequence: Number(request.query.afterSequence ?? 0),
+      }),
+    })
+  })
+
+  router.get('/matches/:matchId/transcript', (request, response) => {
+    if (!requireMatch(matchService, request.params.matchId, response)) return
+    response.json({ transcript: repository.getTranscript(request.params.matchId) })
+  })
+
+  router.get('/matches/:matchId/replay', (request, response) => {
+    try {
+      if (!requireMatch(matchService, request.params.matchId, response)) return
+      response.json({ replay: repository.getReplay(request.params.matchId) })
+    } catch (error) {
+      sendError(response, error)
+    }
+  })
+
+  router.post('/matches/:matchId/actions', (request, response) => {
+    try {
+      const match = requireMatch(matchService, request.params.matchId, response)
+      if (!match) return
+      const engine = matchService.getActiveEngine(request.params.matchId)
+      if (!engine) {
+        response.status(409).json({
+          error: 'This match is persisted but is not active in this server process.',
+          code: 'MATCH_NOT_ACTIVE',
+        })
+        return
+      }
+
+      const { type, playerId, approve, action, playerIds, targetId } = request.body ?? {}
+      let result
+      if (type === 'proposeTeam') {
+        result = engine.proposeTeam(playerId, playerIds)
+      } else if (type === 'vote') {
+        result = engine.submitVote(playerId, approve)
+      } else if (type === 'questAction') {
+        result = engine.submitQuestAction(playerId, action)
+      } else if (type === 'assassinate') {
+        result = engine.submitAssassination(playerId, targetId)
+      } else {
+        response.status(400).json({
+          error: 'Action type must be proposeTeam, vote, questAction, or assassinate.',
+          code: 'INVALID_ACTION_TYPE',
+        })
+        return
+      }
+      response.json({ result, match: matchService.getPublicMatch(request.params.matchId) })
+    } catch (error) {
+      sendError(response, error)
+    }
+  })
+
+  router.post('/matches/:matchId/transcript', (request, response) => {
+    try {
+      if (!requireMatch(matchService, request.params.matchId, response)) return
+      const entry = repository.appendPublicMessage(request.params.matchId, {
+        author: request.body?.author,
+        content: request.body?.content,
+      })
+      broadcastTranscript(request.params.matchId, entry)
+      response.status(201).json({ entry })
+    } catch (error) {
+      sendError(response, error)
+    }
+  })
+
+  return router
+}
