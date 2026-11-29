@@ -2,6 +2,11 @@
 
 A React and Express foundation for the incremental implementation of an autonomous, configurable Avalon experiment platform.
 
+## NOTICE: HEAVY AI USAGE
+This project was built from the ground up entirely by GitHub Copilot using various models on the Free plan under the direction and guidance of me (a human). The documentation in this README is also written by AI. Due to my limited knowledge of Express, SQLite, and JavaScript in general, human code proofreading is hard to achieve. As such, many vulnerabilities and unoptimized code sections may exist, and I will not be bothered to fix them, as it is unnecessary due to the nature of this project.
+
+I apologize in advance to any professional developers who happen to stumble into this codebase. You will likely need an eye wash after looking at this AI slop of a codebase. I am not responsible for any physical or emotional damages caused by this codebase. 
+
 ## Mandatory stack
 
 - Node.js 26 LTS
