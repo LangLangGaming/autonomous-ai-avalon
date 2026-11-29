@@ -2,7 +2,7 @@
 
 **Project:** Autonomous AI Avalon  
 **Specification:** `PROJECT_SPEC.md`  
-**Current phase:** Phase 4 — Events and Persistence
+**Current phase:** Phase 5 — Agent Framework
 **Overall status:** Awaiting user testing
 
 ---
@@ -14,8 +14,8 @@
 | 1 | Development Foundation | Passed |
 | 2 | Configuration, Roles and Balance Analyser | Passed |
 | 3 | Complete Game Engine | Passed |
-| 4 | Events and Persistence | Awaiting user testing |
-| 5 | Agent Framework | Not started |
+| 4 | Events and Persistence | Passed |
+| 5 | Agent Framework | Awaiting user testing |
 | 6 | Local AI Integration | Not started |
 | 7 | Communication and Spectator UI | Not started |
 | 8 | Experimental Infrastructure | Not started |
@@ -182,6 +182,62 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 
 **Status:** Awaiting user testing.
 
+### Phase 5 — Agent Framework
+
+**Implemented:**
+- Independent `MockAgent` instances with isolated per-agent private memories.
+- Observation builder for public state, public events/transcript, and one requested player's private role information.
+- Shared frozen tool definitions for proposal, voting, quest action, and assassination tools.
+- Server-side tool validation for phase, arguments, agent identity, and engine-side action rules.
+- Per-agent and per-match tool execution limits.
+- Event-driven agent scheduler with bounded reasoning cycles and explicit silence support.
+- Provider-independent deterministic mock agents capable of playing 5–10 player matches.
+- `MockAgentMatchService` integration with the existing `MatchService`, `EventBus`, and `GameEngine`.
+- Temporary debug API and UI controls for starting, inspecting, and stopping mock-agent matches.
+
+**Files created or modified:**
+- `server/agents/agentMemory.js`
+- `server/agents/observationBuilder.js`
+- `server/agents/toolRegistry.js`
+- `server/agents/mockAgent.js`
+- `server/agents/agentScheduler.js`
+- `server/agents/mockAgentMatchService.js`
+- `server/tests/agentFramework.test.js`
+- `server/api/routes/debug.js`
+- `server/index.js`
+- `client/src/App.jsx`
+- `README.md`
+- `PROGRESS.md`
+
+**Automated verification:** `npm test` — 5 test files passed, 59 tests passed, 0 failed.
+
+**Build:** `npm run build` — passed.
+
+**Manual tests required:**
+- Run the application and confirm existing foundation/debug UI behavior remains unchanged.
+- Run the mock-agent domain example or focused Vitest suite for a 5-player match.
+- Open the temporary debugger and run a mock-agent match for 5–10 players.
+- Inspect the Mock-agent inspection panel for cycles, wake-ups, tool counts, and private observations.
+- Stop a mock scheduler and confirm subsequent agent status remains visible.
+- Repeat mock-agent match creation for 6–10 players and confirm matches finish.
+- Inspect agent observations and verify each contains only the matching player's private role information.
+- Inspect two agent memories and verify they remain isolated.
+- Exercise a silent mock agent and verify it makes no tool calls.
+- Verify a tool call with invalid arguments or the wrong phase is rejected.
+- Verify reasoning/tool limits stop an agent or match instead of continuing indefinitely.
+
+**User manual test results:** Not yet confirmed.
+
+**Known limitations / incomplete work:**
+- No LLM/Ollama provider or model registry is implemented; these are Phase 6 scope.
+- No HTTP agent APIs or final agent/spectator scheduling UI are implemented; these are later phases.
+- Silent agents can intentionally stop participating, so a completely silent match will not progress.
+- Mock-agent policy is deterministic and heuristic rather than strategic AI.
+- Public transcript entries are not yet attached to the observation builder by the scheduler; future communication phases must supply the public transcript.
+- The scheduler remains provider-independent and is not restored across server restarts.
+
+**Status:** Awaiting user testing.
+
 ---
 
 ## Architectural decisions
@@ -200,6 +256,8 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 | Store role assignments separately from public match snapshots and transcript | Keeps private match data out of public match/event/replay APIs | 2026-11-28 | `server/database/migrations/001_events_and_persistence.sql`, repositories |
 | Persist events and snapshots transactionally; build replay from ordered public snapshots/events | Makes history durable without storing authoritative private state in replay payloads | 2026-11-28 | `server/database/repositories/matchRepository.js` |
 | Gate temporary role-revealing debugger endpoints outside production | Enables local testing/logging while avoiding accidental spectator/private-role exposure | 2026-11-28 | `server/api/routes/debug.js`, `server/index.js` |
+| Use independent agent memory and a shared, server-validated tool registry | Keeps private observations isolated while enforcing identical tool interfaces and server-side limits | 2026-11-29 | `server/agents/` |
+| Schedule mock-agent reasoning from existing game EventBus events | Connects agents to game phases without embedding provider or UI concerns in the engine | 2026-11-29 | `server/agents/agentScheduler.js`, `server/agents/mockAgentMatchService.js` |
 
 ## Known issues
 
@@ -211,7 +269,9 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 | Transcript search duplicated author in bracketed snippets | Low | Phase 4 | Fixed: message-only snippets use inline visual match highlighting |
 | Engine private-information lookup is not an authenticated player endpoint | Medium | Phase 3 / Phase 5 | Future agent/API layer must restrict access |
 | Final configuration/spectator UI and agent communication are not implemented | Informational | Phase 7 | Deferred by scope |
-| Manual testing for Phase 4 remains outstanding | Medium | Phase 4 | Awaiting user testing |
+| Phase 5 manual testing remains outstanding | Medium | Phase 5 | Awaiting user testing |
+| Silent agents deliberately make no tool calls | Informational | Phase 5 | A completely silent match cannot progress; configurable limits prevent runaway execution |
+| Mock-agent communication uses no public transcript in observations | Informational | Phase 5 / Phase 7 | Public communication is deferred to the later communication phase |
 
 ## User testing log
 
@@ -220,13 +280,14 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 | 2026-11-28 | Phase 1 | Manual testing completed | User reported no issues encountered | Does not imply the project is free of bugs |
 | 2026-11-28 | Phase 2 | Manual console testing / review | User reported no errors to flag so far | User explicitly noted this does not establish that the project is bug-free |
 | 2026-11-28 | Phase 3 | Manual engine testing | User reported no errors; approved Phase 4 | User reiterated that approval is not a claim of being bug-free |
-| Pending | Phase 4 | Manual persistence/debug UI testing | Not yet confirmed | Awaiting user |
-| 2026-11-29 | Phase 4 | Evil quest action controls | Automated regression coverage passes; user retest pending | Evil players can now choose Success or Fail in the debugger |
+| 2026-11-29 | Phase 4 | Manual persistence/debug UI testing | User reported completed | User approved proceeding to Phase 5 |
+| 2026-11-29 | Phase 4 | Evil quest action controls | Automated regression coverage passes; user approval recorded | Evil players can now choose Success or Fail in the debugger |
+| Pending | Phase 5 | Agent framework manual testing | Not yet confirmed | Awaiting user |
 
 Only mark a manual test as passed after the user confirms it.
 
 ## Next authorised action
 
-Wait for the user to complete Phase 4 manual testing and explicitly approve Phase 5. Do not start Phase 5 automatically.
+Wait for the user to complete Phase 5 manual testing and explicitly approve Phase 6. Do not start Phase 6 automatically.
 
 **Important:** Completion of implementation and automated tests does not automatically mean completion of user testing.

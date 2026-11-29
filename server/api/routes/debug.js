@@ -1,6 +1,7 @@
 import express from 'express'
 import { createDefaultConfiguration } from '../../configuration/presets.js'
 import { GameActionError } from '../../engine/actionValidator.js'
+import { MockAgentMatchService } from '../../agents/mockAgentMatchService.js'
 
 function sendError(response, error) {
   const status =
@@ -26,16 +27,85 @@ function requireMatch(matchService, matchId, response) {
   return match
 }
 
+function serializeMockMatch(result, matchService) {
+  const status = result.scheduler.getStatus()
+  return {
+    matchId: result.matchId,
+    match: matchService.getPublicMatch(result.matchId),
+    state: result.engine.getPublicState(),
+    status,
+    agents: result.agents.map((agent) => ({
+      agentId: agent.agentId,
+      playerId: agent.playerId,
+      cycleCount: agent.getCycleCount(),
+      silent: agent.silent,
+      latestObservation: agent.memory.getLatest(),
+      memoryEntries: agent.memory.getEntries(),
+      privateInformation:
+        result.engine.getPlayerPrivateInformation(agent.playerId),
+    })),
+  }
+}
+
 export function createDebugRouter({
   matchService,
   repository,
   broadcastTranscript = () => {},
+  mockAgentMatchService,
 }) {
   if (!matchService || !repository) {
     throw new TypeError('Debug router requires match service and repository dependencies.')
   }
 
   const router = express.Router()
+  const mockMatches = new Map()
+  const mockMatchService =
+    mockAgentMatchService ??
+    new MockAgentMatchService({
+      matchService,
+    })
+
+  router.post('/mock-matches', (request, response) => {
+    try {
+      const playerCount = request.body?.playerCount ?? 5
+      if (!Number.isInteger(playerCount) || playerCount < 5 || playerCount > 10) {
+        throw new TypeError('Mock-agent player count must be an integer from 5 through 10.')
+      }
+      const result = mockMatchService.createMatch({ playerCount })
+      mockMatches.set(result.matchId, result)
+      response.status(201).json({
+        match: result.match,
+        mockMatch: serializeMockMatch(result, matchService),
+      })
+    } catch (error) {
+      sendError(response, error)
+    }
+  })
+
+  router.get('/mock-matches/:matchId', (request, response) => {
+    const result = mockMatches.get(request.params.matchId)
+    if (!result) {
+      response.status(404).json({
+        error: `Unknown mock-agent match ID: ${request.params.matchId}.`,
+        code: 'MOCK_MATCH_NOT_FOUND',
+      })
+      return
+    }
+    response.json({ mockMatch: serializeMockMatch(result, matchService) })
+  })
+
+  router.post('/mock-matches/:matchId/stop', (request, response) => {
+    const result = mockMatches.get(request.params.matchId)
+    if (!result) {
+      response.status(404).json({
+        error: `Unknown mock-agent match ID: ${request.params.matchId}.`,
+        code: 'MOCK_MATCH_NOT_FOUND',
+      })
+      return
+    }
+    result.scheduler.stop()
+    response.json({ mockMatch: serializeMockMatch(result, matchService) })
+  })
 
   router.get('/matches', (_request, response) => {
     response.json({ matches: matchService.listMatches() })

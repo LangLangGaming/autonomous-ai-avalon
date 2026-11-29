@@ -23,6 +23,7 @@ function createMatchInfrastructure(database, broadcast, repository = new MatchRe
 export function createApp({
   matchService,
   repository,
+  mockAgentMatchService,
   debugEnabled = process.env.NODE_ENV !== 'production',
   broadcastTranscript,
 } = {}) {
@@ -38,7 +39,12 @@ export function createApp({
   if (debugEnabled) {
     app.use(
       '/api/debug',
-      createDebugRouter({ matchService, repository, broadcastTranscript }),
+      createDebugRouter({
+        matchService,
+        repository,
+        broadcastTranscript,
+        mockAgentMatchService,
+      }),
     )
   }
   return app

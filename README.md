@@ -14,7 +14,7 @@ A React and Express foundation for the incremental implementation of an autonomo
 - Vitest
 - Lucide React
 
-Phases 1–4 are implemented: development foundation, configuration and role analysis, the provider-independent game engine, and event persistence/history. The temporary development debugger is not the final match-creation or spectator interface. Agent framework and AI providers are not yet implemented.
+Phases 1–5 are implemented: development foundation, configuration and role analysis, the provider-independent game engine, event persistence/history, and the provider-independent agent framework. The temporary development debugger is not the final match-creation or spectator interface. Ollama integration and the autonomous communication/spectator UI are not yet implemented.
 
 ## Installation
 
@@ -127,6 +127,30 @@ During quest actions, Good players can submit Success; Evil players can submit e
 Transcript search snippets show the author separately from the message and highlight matches inline.
 
 Engine events and state snapshots are durable, but active engine objects are not restored after a server restart. Historical records and completed replays survive restarts; an in-progress match cannot currently continue after restart.
+
+## Phase 5 agent framework
+
+The server agent framework is provider-independent and domain-level; it does not start Ollama or expose agent HTTP APIs.
+
+- `server/agents/agentMemory.js` stores private, isolated memory for one agent.
+- `server/agents/observationBuilder.js` combines public state, public events/transcript, and one player's private role information.
+- `server/agents/toolRegistry.js` exposes shared frozen tool definitions and validates every agent tool call against the current engine state and execution limits.
+- `server/agents/mockAgent.js` provides deterministic mock-agent decisions.
+- `server/agents/agentScheduler.js` wakes agents from engine events and bounds reasoning cycles per wake.
+- `server/agents/mockAgentMatchService.js` creates and runs mock-agent matches through the existing `MatchService`.
+
+The framework supports 5–10 mock agents and allows them to remain silent. Each agent receives only its own private role view; private memories are not shared. Tool execution limits are enforced per agent and per match. Mock agents can propose teams, vote, submit quest actions, and submit the Assassin target, but no LLM/provider integration is included in this phase.
+
+In the temporary development debugger, use **Run mock-agent match** to create a 5–10 player mock match. The **Mock-agent inspection** panel shows wake-ups, tool executions, cycle counts, private role views, latest observations, and stored observation counts. Use **Stop scheduler** to unsubscribe an active mock scheduler. These controls and private displays are debug-only and remain unavailable in production mode.
+
+```js
+import { MatchService } from './server/engine/matchService.js'
+import { MockAgentMatchService } from './server/agents/mockAgentMatchService.js'
+
+const mockMatches = new MockAgentMatchService({ matchService })
+const result = mockMatches.createMatch({ playerCount: 5 })
+console.log(result.engine.getPublicState())
+```
 
 ## Environment variables
 

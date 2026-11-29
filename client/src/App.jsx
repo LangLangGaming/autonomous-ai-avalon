@@ -3,6 +3,7 @@ import { io } from 'socket.io-client'
 import {
   Activity,
   Archive,
+  Bot,
   Database,
   FileSearch,
   Flag,
@@ -34,6 +35,7 @@ function App() {
   const [events, setEvents] = useState([])
   const [transcript, setTranscript] = useState([])
   const [replay, setReplay] = useState(null)
+  const [mockMatch, setMockMatch] = useState(null)
   const [playerCount, setPlayerCount] = useState(5)
   const [selectedPlayers, setSelectedPlayers] = useState([])
   const [targetId, setTargetId] = useState('')
@@ -44,6 +46,7 @@ function App() {
   const [busy, setBusy] = useState(false)
 
   const selectedMatchId = match?.id
+  const selectedMockMatchId = mockMatch?.matchId
 
   const refreshMatches = useCallback(async () => {
     const data = await requestJson('/api/debug/matches')
@@ -68,6 +71,12 @@ function App() {
     setError('')
     await refreshMatches()
   }, [refreshMatches])
+
+  const refreshMockMatch = useCallback(async (matchId) => {
+    if (!matchId) return
+    const data = await requestJson(`/api/debug/mock-matches/${matchId}`)
+    setMockMatch(data.mockMatch)
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -98,6 +107,9 @@ function App() {
       if (matchId === selectedMatchId) {
         refreshMatch(matchId).catch((cause) => setError(cause.message))
       }
+      if (selectedMockMatchId === matchId) {
+        refreshMockMatch(matchId).catch((cause) => setError(cause.message))
+      }
     })
     socket.on('match:transcript', (entry) => {
       if (entry.matchId === selectedMatchId) {
@@ -110,7 +122,7 @@ function App() {
       })
     }
     return () => socket.disconnect()
-  }, [selectedMatchId, refreshMatch])
+  }, [selectedMatchId, selectedMockMatchId, refreshMatch, refreshMockMatch])
 
   const questTeam = match?.state?.proposedTeam?.playerIds ?? []
   const submittedActions = match?.state?.questActionsSubmitted ?? 0
@@ -140,6 +152,42 @@ function App() {
       })
       await refreshMatch(created.id)
       setReplay(null)
+      setMockMatch(null)
+    } catch (cause) {
+      setError(cause.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function createMockMatch() {
+    setBusy(true)
+    try {
+      const data = await requestJson('/api/debug/mock-matches', {
+        method: 'POST',
+        body: JSON.stringify({ playerCount: Number(playerCount) }),
+      })
+      setMockMatch(data.mockMatch)
+      setReplay(null)
+      await refreshMatch(data.match.id)
+      await refreshMockMatch(data.match.id)
+    } catch (cause) {
+      setError(cause.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function stopMockMatch() {
+    if (!mockMatch) return
+    setBusy(true)
+    try {
+      const data = await requestJson(
+        `/api/debug/mock-matches/${mockMatch.matchId}/stop`,
+        { method: 'POST' },
+      )
+      setMockMatch(data.mockMatch)
+      await refreshMatch(mockMatch.matchId)
     } catch (cause) {
       setError(cause.message)
     } finally {
@@ -272,6 +320,24 @@ function App() {
               </button>
             </Panel>
 
+            <Panel title="Mock agents" icon={Bot}>
+              <p className="mb-3 text-xs leading-5 text-slate-400">
+                Run the deterministic Phase 5 agents through a complete match. Role assignments and private observations are debug-only.
+              </p>
+              <button className="primary-button w-full" disabled={busy} onClick={createMockMatch}>
+                Run mock-agent match
+              </button>
+              {mockMatch && (
+                <button
+                  className="small-button mt-3 w-full"
+                  disabled={busy}
+                  onClick={stopMockMatch}
+                >
+                  Stop scheduler
+                </button>
+              )}
+            </Panel>
+
             <Panel title="Saved matches" icon={Archive}>
               <button className="mb-3 text-xs text-cyan-300 hover:text-cyan-200" onClick={() => refreshMatches().catch((cause) => setError(cause.message))}>
                 <RefreshCw className="mr-1 inline h-3 w-3" /> Refresh list
@@ -394,6 +460,43 @@ function App() {
                     </div>
                   )}
                 </Panel>
+
+                {mockMatch && (
+                  <Panel title="Mock-agent inspection" icon={Bot}>
+                    <div className="mb-3 flex flex-wrap gap-4 text-xs text-slate-400">
+                      <span>Wake-ups: <strong className="text-slate-200">{mockMatch.status.wakeCount}</strong></span>
+                      <span>Tool executions: <strong className="text-slate-200">{mockMatch.status.toolStats.executionCount}</strong></span>
+                      <span>Limit: <strong className="text-slate-200">{mockMatch.status.toolStats.maxExecutions}</strong></span>
+                    </div>
+                    {mockMatch.status.lastError && (
+                      <div className="mb-3 rounded border border-amber-900 bg-amber-950/40 p-2 text-xs text-amber-200">
+                        Last error: {mockMatch.status.lastError.code} — {mockMatch.status.lastError.message}
+                      </div>
+                    )}
+                    <div className="grid gap-3 lg:grid-cols-2">
+                      {mockMatch.agents.map((agent) => (
+                        <div key={agent.agentId} className="rounded-md border border-slate-800 bg-slate-950 p-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <strong className="text-sm text-cyan-300">{agent.agentId}</strong>
+                            <span className="text-xs text-slate-500">{agent.cycleCount} cycles{agent.silent ? ' · silent' : ''}</span>
+                          </div>
+                          <div className="mt-1 text-xs text-slate-400">
+                            Player: <strong className="text-slate-200">{agent.playerId}</strong>
+                            <span className="mx-2">·</span>
+                            Role: <strong className="text-slate-200">{agent.privateInformation.role}</strong>
+                          </div>
+                          <details className="mt-2 text-xs text-slate-400">
+                            <summary className="cursor-pointer text-slate-300">Private observation & memory</summary>
+                            <pre className="mt-2 max-h-52 overflow-auto rounded bg-slate-900 p-2 whitespace-pre-wrap break-words text-slate-400">
+                              {JSON.stringify(agent.latestObservation, null, 2)}
+                            </pre>
+                            <div className="mt-2">Stored observations: {agent.memoryEntries.length}</div>
+                          </details>
+                        </div>
+                      ))}
+                    </div>
+                  </Panel>
+                )}
 
                 <div className="grid gap-6 xl:grid-cols-2">
                   <Panel title="Persisted event log" icon={Activity}>
