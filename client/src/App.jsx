@@ -4,14 +4,17 @@ import {
   Activity,
   Archive,
   Bot,
+  CircleAlert,
   Database,
   FileSearch,
   Flag,
+  LoaderCircle,
   Play,
   Radio,
   RefreshCw,
   Send,
   ShieldAlert,
+  Square,
 } from 'lucide-react'
 
 async function requestJson(path, options) {
@@ -36,6 +39,8 @@ function App() {
   const [transcript, setTranscript] = useState([])
   const [replay, setReplay] = useState(null)
   const [mockMatch, setMockMatch] = useState(null)
+  const [llmMatch, setLlmMatch] = useState(null)
+  const [modelName, setModelName] = useState('qwen3:8b')
   const [playerCount, setPlayerCount] = useState(5)
   const [selectedPlayers, setSelectedPlayers] = useState([])
   const [targetId, setTargetId] = useState('')
@@ -47,6 +52,7 @@ function App() {
 
   const selectedMatchId = match?.id
   const selectedMockMatchId = mockMatch?.matchId
+  const selectedLlmMatchId = llmMatch?.matchId
 
   const refreshMatches = useCallback(async () => {
     const data = await requestJson('/api/debug/matches')
@@ -77,6 +83,29 @@ function App() {
     const data = await requestJson(`/api/debug/mock-matches/${matchId}`)
     setMockMatch(data.mockMatch)
   }, [])
+
+  const refreshLlmMatch = useCallback(async (matchId) => {
+    if (!matchId) return
+    const data = await requestJson(`/api/debug/llm-matches/${matchId}`)
+    setLlmMatch(data.llmMatch)
+  }, [])
+
+  useEffect(() => {
+    if (!selectedLlmMatchId || llmMatch?.state?.phase === 'finished' || llmMatch?.status?.stopped) {
+      return undefined
+    }
+    const timer = window.setInterval(() => {
+      refreshLlmMatch(selectedLlmMatchId).catch((cause) => setError(cause.message))
+      refreshMatch(selectedLlmMatchId).catch((cause) => setError(cause.message))
+    }, 1500)
+    return () => window.clearInterval(timer)
+  }, [
+    selectedLlmMatchId,
+    llmMatch?.state?.phase,
+    llmMatch?.status?.stopped,
+    refreshLlmMatch,
+    refreshMatch,
+  ])
 
   useEffect(() => {
     let active = true
@@ -153,6 +182,7 @@ function App() {
       await refreshMatch(created.id)
       setReplay(null)
       setMockMatch(null)
+      setLlmMatch(null)
     } catch (cause) {
       setError(cause.message)
     } finally {
@@ -168,9 +198,34 @@ function App() {
         body: JSON.stringify({ playerCount: Number(playerCount) }),
       })
       setMockMatch(data.mockMatch)
+      setLlmMatch(null)
       setReplay(null)
       await refreshMatch(data.match.id)
       await refreshMockMatch(data.match.id)
+    } catch (cause) {
+      setError(cause.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function createLlmMatch() {
+    setBusy(true)
+    setError('')
+    try {
+      const data = await requestJson('/api/debug/llm-matches', {
+        method: 'POST',
+        body: JSON.stringify({
+          playerCount: Number(playerCount),
+          provider: 'ollama',
+          model: modelName.trim(),
+        }),
+      })
+      setLlmMatch(data.llmMatch)
+      setMockMatch(null)
+      setReplay(null)
+      await refreshMatch(data.match.id)
+      await refreshLlmMatch(data.match.id)
     } catch (cause) {
       setError(cause.message)
     } finally {
@@ -188,6 +243,23 @@ function App() {
       )
       setMockMatch(data.mockMatch)
       await refreshMatch(mockMatch.matchId)
+    } catch (cause) {
+      setError(cause.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function stopLlmMatch() {
+    if (!llmMatch) return
+    setBusy(true)
+    try {
+      const data = await requestJson(
+        `/api/debug/llm-matches/${llmMatch.matchId}/stop`,
+        { method: 'POST' },
+      )
+      setLlmMatch(data.llmMatch)
+      await refreshMatch(llmMatch.matchId)
     } catch (cause) {
       setError(cause.message)
     } finally {
@@ -338,6 +410,34 @@ function App() {
               )}
             </Panel>
 
+            <Panel title="Local Ollama match" icon={Bot}>
+              <p className="mb-3 text-xs leading-5 text-slate-400">
+                Run agents with a locally installed Ollama model. Progress and errors appear below.
+              </p>
+              <label className="block text-xs text-slate-300" htmlFor="ollama-model">
+                Ollama model name
+              </label>
+              <input
+                id="ollama-model"
+                className="mt-2 w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
+                value={modelName}
+                onChange={(event) => setModelName(event.target.value)}
+                placeholder="e.g. qwen3:8b"
+              />
+              <button
+                className="primary-button mt-3 w-full"
+                disabled={busy || !modelName.trim()}
+                onClick={createLlmMatch}
+              >
+                <Play className="mr-1 inline h-4 w-4" /> Run Ollama match
+              </button>
+              {llmMatch && llmMatch.state?.phase !== 'finished' && !llmMatch.status?.stopped && (
+                <button className="small-button mt-3 w-full" disabled={busy} onClick={stopLlmMatch}>
+                  <Square className="mr-1 inline h-3 w-3" /> Stop LLM agents
+                </button>
+              )}
+            </Panel>
+
             <Panel title="Saved matches" icon={Archive}>
               <button className="mb-3 text-xs text-cyan-300 hover:text-cyan-200" onClick={() => refreshMatches().catch((cause) => setError(cause.message))}>
                 <RefreshCw className="mr-1 inline h-3 w-3" /> Refresh list
@@ -460,6 +560,90 @@ function App() {
                     </div>
                   )}
                 </Panel>
+
+                {llmMatch && (
+                  <Panel title="Ollama match monitor" icon={Activity}>
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                      <div className="text-sm text-slate-300">
+                        <span className="font-medium text-cyan-300">{llmMatch.matchId}</span>
+                        <span className="mx-2 text-slate-600">·</span>
+                        Phase: <strong>{llmMatch.state?.phase ?? 'starting'}</strong>
+                        {llmMatch.state?.winner && (
+                          <span className="ml-2 text-emerald-300">{llmMatch.state.winner} wins</span>
+                        )}
+                      </div>
+                      <span className={`rounded-full px-2.5 py-1 text-xs ${
+                        llmMatch.status?.stopped
+                          ? 'bg-amber-950 text-amber-200'
+                          : llmMatch.state?.phase === 'finished'
+                            ? 'bg-emerald-950 text-emerald-200'
+                            : 'bg-cyan-950 text-cyan-200'
+                      }`}>
+                        {llmMatch.status?.stopped
+                          ? 'Stopped'
+                          : llmMatch.state?.phase === 'finished'
+                            ? 'Finished'
+                            : 'Running'}
+                      </span>
+                    </div>
+
+                    {llmMatch.status?.lastError && (
+                      <div role="alert" className="mb-4 flex gap-2 rounded-md border border-rose-900 bg-rose-950/50 p-3 text-sm text-rose-200">
+                        <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                        <div>
+                          <strong>{llmMatch.status.lastError.code || 'Provider error'}</strong>
+                          <div className="mt-1 break-words">{llmMatch.status.lastError.message}</div>
+                        </div>
+                      </div>
+                    )}
+
+                    {llmMatch.status?.inferenceQueue && (
+                      <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        <Metric label="Active requests" value={llmMatch.status.inferenceQueue.active} />
+                        <Metric label="Queued requests" value={llmMatch.status.inferenceQueue.queued} />
+                        <Metric label="Queue limit" value={llmMatch.status.inferenceQueue.maxQueue} />
+                        <Metric label="Tool calls" value={llmMatch.status.toolStats.executionCount} />
+                      </div>
+                    )}
+
+                    <div className="grid gap-3 lg:grid-cols-2">
+                      {llmMatch.agents.map((agent) => (
+                        <div key={agent.agentId} className="rounded-md border border-slate-800 bg-slate-950 p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <strong className="text-sm text-cyan-300">{agent.playerId}</strong>
+                            <span className="text-xs text-slate-500">{agent.cycleCount} reasoning cycles</span>
+                          </div>
+                          <div className="mt-1 text-xs text-slate-400">
+                            {agent.assignment?.provider} · {agent.assignment?.model}
+                          </div>
+                          <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                            <Metric label="Requests" value={agent.usage?.calls ?? 0} />
+                            <Metric label="Failures" value={agent.usage?.failures ?? 0} />
+                            <Metric label="Tokens" value={agent.usage?.totalTokens ?? 0} />
+                            <Metric label="Time" value={`${agent.usage?.durationMs ?? 0} ms`} />
+                          </div>
+                          {agent.usage?.lastError && (
+                            <div className="mt-3 rounded border border-rose-950 bg-rose-950/30 p-2 text-xs text-rose-200">
+                              {agent.usage.lastError.code}: {agent.usage.lastError.message}
+                            </div>
+                          )}
+                          <details className="mt-3 text-xs text-slate-400">
+                            <summary className="cursor-pointer text-slate-300">View latest observation</summary>
+                            <pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-words rounded bg-slate-900 p-2">
+                              {JSON.stringify(agent.latestObservation, null, 2)}
+                            </pre>
+                          </details>
+                        </div>
+                      ))}
+                      {llmMatch.agents.length === 0 && (
+                        <div className="flex items-center gap-2 text-sm text-slate-400">
+                          <LoaderCircle className="h-4 w-4 animate-spin" />
+                          Waiting for agent status…
+                        </div>
+                      )}
+                    </div>
+                  </Panel>
+                )}
 
                 {mockMatch && (
                   <Panel title="Mock-agent inspection" icon={Bot}>
@@ -609,6 +793,15 @@ function Panel({ title, icon: Icon, children }) {
       </h2>
       {children}
     </section>
+  )
+}
+
+function Metric({ label, value }) {
+  return (
+    <div className="rounded border border-slate-800 bg-slate-900 px-2 py-1.5">
+      <div className="text-slate-500">{label}</div>
+      <div className="mt-0.5 font-medium text-slate-200">{value}</div>
+    </div>
   )
 }
 

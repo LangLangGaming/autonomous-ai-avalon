@@ -263,6 +263,147 @@ export class MatchRepository {
       .all(matchId)
   }
 
+  saveProviderAssignment(matchId, {
+    agentId,
+    playerId,
+    provider,
+    model,
+    options = {},
+  }) {
+    assertMatchId(matchId)
+    if (typeof agentId !== 'string' || typeof playerId !== 'string') {
+      throw new TypeError('Agent and player IDs are required.')
+    }
+    this.database.prepare(`
+      INSERT INTO match_provider_assignments
+        (match_id, agent_id, player_id, provider_name, model_id, options_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(match_id, agent_id) DO UPDATE SET
+        player_id = excluded.player_id,
+        provider_name = excluded.provider_name,
+        model_id = excluded.model_id,
+        options_json = excluded.options_json
+    `).run(
+      matchId,
+      agentId,
+      playerId,
+      provider,
+      model,
+      JSON.stringify(options),
+      new Date().toISOString(),
+    )
+  }
+
+  getProviderAssignments(matchId) {
+    assertMatchId(matchId)
+    return this.database.prepare(`
+      SELECT agent_id AS agentId, player_id AS playerId,
+             provider_name AS provider, model_id AS model,
+             options_json AS optionsJson, created_at AS createdAt
+      FROM match_provider_assignments
+      WHERE match_id = ?
+      ORDER BY agent_id
+    `).all(matchId).map((assignment) => ({
+      ...assignment,
+      options: parseJson(assignment.optionsJson),
+    }))
+  }
+
+  saveProviderUsage(matchId, {
+    agentId,
+    provider,
+    model,
+    usage,
+  }) {
+    assertMatchId(matchId)
+    const now = new Date().toISOString()
+    this.database.prepare(`
+      INSERT INTO match_provider_usage
+        (match_id, agent_id, provider_name, model_id, call_count,
+         prompt_tokens, completion_tokens, total_tokens, duration_ms,
+         failure_count, substitution_count, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(match_id, agent_id) DO UPDATE SET
+        provider_name = excluded.provider_name,
+        model_id = excluded.model_id,
+        call_count = excluded.call_count,
+        prompt_tokens = excluded.prompt_tokens,
+        completion_tokens = excluded.completion_tokens,
+        total_tokens = excluded.total_tokens,
+        duration_ms = excluded.duration_ms,
+        failure_count = excluded.failure_count,
+        substitution_count = excluded.substitution_count,
+        updated_at = excluded.updated_at
+    `).run(
+      matchId,
+      agentId,
+      provider,
+      model,
+      usage?.calls ?? 0,
+      usage?.promptTokens ?? 0,
+      usage?.completionTokens ?? 0,
+      usage?.totalTokens ?? 0,
+      usage?.durationMs ?? 0,
+      usage?.failures ?? 0,
+      usage?.substitutions?.length ?? 0,
+      now,
+    )
+  }
+
+  saveProviderFailure(matchId, {
+    agentId,
+    provider,
+    model,
+    code,
+    message,
+  }) {
+    assertMatchId(matchId)
+    const existing = this.database.prepare(`
+      SELECT id FROM match_provider_failures
+      WHERE match_id = ? AND agent_id = ? AND code = ? AND message = ?
+      LIMIT 1
+    `).get(matchId, agentId, code, message)
+    if (existing) return
+    this.database.prepare(`
+      INSERT INTO match_provider_failures
+        (match_id, agent_id, provider_name, model_id, code, message, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      matchId,
+      agentId,
+      provider,
+      model,
+      code,
+      message,
+      new Date().toISOString(),
+    )
+  }
+
+  getProviderUsage(matchId) {
+    assertMatchId(matchId)
+    return this.database.prepare(`
+      SELECT agent_id AS agentId, provider_name AS provider, model_id AS model,
+             call_count AS callCount, prompt_tokens AS promptTokens,
+             completion_tokens AS completionTokens, total_tokens AS totalTokens,
+             duration_ms AS durationMs, failure_count AS failureCount,
+             substitution_count AS substitutionCount, updated_at AS updatedAt
+      FROM match_provider_usage
+      WHERE match_id = ?
+      ORDER BY agent_id
+    `).all(matchId)
+  }
+
+  getProviderFailures(matchId) {
+    assertMatchId(matchId)
+    return this.database.prepare(`
+      SELECT id, agent_id AS agentId, provider_name AS provider, model_id AS model,
+             code, message, created_at AS createdAt
+      FROM match_provider_failures
+      WHERE match_id = ?
+      ORDER BY id
+    `).all(matchId)
+  }
+
   #insertSnapshot(matchId, sequence, eventSequence, state, createdAt) {
     this.database
       .prepare(`

@@ -2,6 +2,7 @@ import express from 'express'
 import { createDefaultConfiguration } from '../../configuration/presets.js'
 import { GameActionError } from '../../engine/actionValidator.js'
 import { MockAgentMatchService } from '../../agents/mockAgentMatchService.js'
+import { LlmAgentMatchService } from '../../agents/llmAgentMatchService.js'
 
 function sendError(response, error) {
   const status =
@@ -52,6 +53,7 @@ export function createDebugRouter({
   repository,
   broadcastTranscript = () => {},
   mockAgentMatchService,
+  llmAgentMatchService,
 }) {
   if (!matchService || !repository) {
     throw new TypeError('Debug router requires match service and repository dependencies.')
@@ -64,6 +66,84 @@ export function createDebugRouter({
     new MockAgentMatchService({
       matchService,
     })
+  const llmMatches = new Map()
+  const llmMatchService =
+    llmAgentMatchService ??
+    new LlmAgentMatchService({
+      matchService,
+    })
+
+  function serializeLlmMatch(result) {
+    const status = result.scheduler.getStatus()
+    return {
+      matchId: result.matchId,
+      match: matchService.getPublicMatch(result.matchId),
+      state: result.engine.getPublicState(),
+      status,
+      agents: result.agents.map((agent) => ({
+        agentId: agent.agentId,
+        playerId: agent.playerId,
+        cycleCount: agent.getCycleCount(),
+        silent: false,
+        latestObservation: agent.memory.getLatest(),
+        memoryEntries: agent.memory.getEntries(),
+        privateInformation:
+          result.engine.getPlayerPrivateInformation(agent.playerId),
+        assignment: result.modelRegistry.getAssignment(agent.agentId),
+        usage: result.usageTracker.getAgentStatus(agent.agentId),
+      })),
+    }
+  }
+
+  router.post('/llm-matches', (request, response) => {
+    try {
+      const playerCount = request.body?.playerCount ?? 5
+      if (!Number.isInteger(playerCount) || playerCount < 5 || playerCount > 10) {
+        throw new TypeError('LLM-agent player count must be an integer from 5 through 10.')
+      }
+      const result = llmMatchService.createMatch({
+        playerCount,
+        model: request.body?.model,
+        provider: request.body?.provider,
+        assignments: request.body?.assignments,
+      })
+      llmMatches.set(result.matchId, result)
+      llmMatchService.persistStatus?.(result.matchId)
+      response.status(201).json({
+        match: result.match,
+        llmMatch: serializeLlmMatch(result),
+      })
+    } catch (error) {
+      sendError(response, error)
+    }
+  })
+
+  router.get('/llm-matches/:matchId', (request, response) => {
+    const result = llmMatches.get(request.params.matchId)
+    if (!result) {
+      response.status(404).json({
+        error: `Unknown LLM-agent match ID: ${request.params.matchId}.`,
+        code: 'LLM_MATCH_NOT_FOUND',
+      })
+      return
+    }
+    llmMatchService.persistStatus?.(result.matchId)
+    response.json({ llmMatch: serializeLlmMatch(result) })
+  })
+
+  router.post('/llm-matches/:matchId/stop', (request, response) => {
+    const result = llmMatches.get(request.params.matchId)
+    if (!result) {
+      response.status(404).json({
+        error: `Unknown LLM-agent match ID: ${request.params.matchId}.`,
+        code: 'LLM_MATCH_NOT_FOUND',
+      })
+      return
+    }
+    result.scheduler.stop()
+    llmMatchService.persistStatus?.(result.matchId)
+    response.json({ llmMatch: serializeLlmMatch(result) })
+  })
 
   router.post('/mock-matches', (request, response) => {
     try {

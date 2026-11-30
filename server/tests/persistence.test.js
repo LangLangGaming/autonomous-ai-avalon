@@ -107,7 +107,10 @@ describe('SQLite migrations and match repository', () => {
       const fts = harness.database
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'public_transcript_fts'")
         .get()
-      expect(applied).toEqual([{ name: '001_events_and_persistence.sql' }])
+      expect(applied).toEqual([
+        { name: '001_events_and_persistence.sql' },
+        { name: '002_provider_usage.sql' },
+      ])
       expect(fts.name).toBe('public_transcript_fts')
       expect(harness.database.pragma('foreign_keys', { simple: true })).toBe(1)
     } finally {

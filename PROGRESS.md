@@ -2,7 +2,7 @@
 
 **Project:** Autonomous AI Avalon  
 **Specification:** `PROJECT_SPEC.md`  
-**Current phase:** Phase 5 — Agent Framework
+**Current phase:** Phase 6 — Local AI Integration
 **Overall status:** Awaiting user testing
 
 ---
@@ -15,8 +15,8 @@
 | 2 | Configuration, Roles and Balance Analyser | Passed |
 | 3 | Complete Game Engine | Passed |
 | 4 | Events and Persistence | Passed |
-| 5 | Agent Framework | Awaiting user testing |
-| 6 | Local AI Integration | Not started |
+| 5 | Agent Framework | Passed |
+| 6 | Local AI Integration | Awaiting user testing |
 | 7 | Communication and Spectator UI | Not started |
 | 8 | Experimental Infrastructure | Not started |
 
@@ -180,6 +180,72 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 - Transcript search previously rendered the author again inside bracket-marked snippets; snippets now use message content with inline visual highlighting.
 - No bugs are currently known from automated tests. The user has noted that additional issues may appear once the final UI and simulated matches are available.
 
+**Status:** Passed.
+
+### Phase 6 — Local AI Integration
+
+**Implemented:**
+- Provider abstraction with normalized model generation and structured provider errors.
+- Ollama chat provider using `OLLAMA_BASE_URL` and `OLLAMA_TIMEOUT_MS`, with mocked-fetch test support.
+- Model registry with provider/model registration and per-agent assignments.
+- Bounded inference queue with configurable concurrency and queue limits.
+- Usage tracker for calls, prompt/completion/total tokens, duration, failures, and substitutions.
+- `LlmAgent` adapter that uses private/public observations and the existing shared tool definitions.
+- `LlmAgentMatchService` integration with the existing `MatchService`, `EventBus`, and asynchronous scheduler.
+- Existing mock-agent matches remain available and unchanged.
+- SQLite provider migration and repository APIs for provider assignments, usage, and failures.
+- Debug-only LLM match creation, inspection, stop, and persisted usage controls.
+- Temporary debugger UI for choosing an Ollama model, starting/stopping a match, and viewing live phase, queue, usage, and provider-error summaries.
+- Environment examples and README domain usage documentation.
+
+**Files created or modified:**
+- `server/providers/providerInterface.js`
+- `server/providers/ollamaProvider.js`
+- `server/providers/modelRegistry.js`
+- `server/providers/inferenceQueue.js`
+- `server/providers/usageTracker.js`
+- `server/agents/llmAgent.js`
+- `server/agents/llmAgentMatchService.js`
+- `server/agents/agentScheduler.js`
+- `server/api/routes/debug.js`
+- `server/database/migrations/002_provider_usage.sql`
+- `server/database/repositories/matchRepository.js`
+- `server/tests/providerIntegration.test.js`
+- `server/tests/persistence.test.js`
+- `.env.example`
+- `README.md`
+- `PROGRESS.md`
+
+**Automated verification:** `npm test` — 6 test files passed, 66 tests passed, 0 failed.
+
+**Build:** `npm run build` — passed.
+
+**Implementation smoke test:** The backend started, `/api/health` returned HTTP 200 with SQLite connected, and the build completed successfully.
+
+**Manual tests required:**
+- Start Ollama and confirm the configured model is installed.
+- Set `OLLAMA_BASE_URL`, `OLLAMA_TIMEOUT_MS`, and `INFERENCE_CONCURRENCY`, then start the application.
+- Run an LLM-agent match from the debug API with a valid Ollama model.
+- Confirm agent assignments expose the requested provider and model for each agent.
+- Confirm per-agent usage includes calls and token/duration totals.
+- Confirm provider failures return structured status and do not silently replace the configured model.
+- Confirm the inference queue remains bounded under concurrent agents.
+- Confirm malformed or unavailable Ollama responses leave the match safely stopped or waiting rather than crashing the server.
+- Confirm mock-agent matches still finish for 5–10 players.
+- Confirm provider assignments and usage survive a server restart as persisted records.
+- Confirm provider/private/debug data is still absent from public spectator or replay payloads.
+
+**User manual test results:** Not yet confirmed.
+
+**Known limitations / incomplete work:**
+- Phase 6 provides domain-level and debug-route LLM matching; it does not implement the final model-assignment spectator UI or dynamic conversation.
+- Real Ollama inference accuracy and model tool-call formatting depend on the selected model and Ollama version.
+- Provider usage is persisted when the Phase 6 status/persistence controls run; live usage telemetry is in-memory until explicitly persisted.
+- The provider fallback policy records failures; it does not automatically substitute a model.
+- Public transcript remains absent from LLM observations until the communication phase.
+- An Ollama provider failure prevents that agent from acting, but the match remains bounded and safely observable.
+- The final Phase 6 user manual test remains outstanding.
+
 **Status:** Awaiting user testing.
 
 ### Phase 5 — Agent Framework
@@ -226,7 +292,7 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 - Verify a tool call with invalid arguments or the wrong phase is rejected.
 - Verify reasoning/tool limits stop an agent or match instead of continuing indefinitely.
 
-**User manual test results:** Not yet confirmed.
+**User manual test results:** User reported completed and approved proceeding to Phase 6.
 
 **Known limitations / incomplete work:**
 - No LLM/Ollama provider or model registry is implemented; these are Phase 6 scope.
@@ -236,7 +302,7 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 - Public transcript entries are not yet attached to the observation builder by the scheduler; future communication phases must supply the public transcript.
 - The scheduler remains provider-independent and is not restored across server restarts.
 
-**Status:** Awaiting user testing.
+**Status:** Passed.
 
 ---
 
@@ -258,6 +324,7 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 | Gate temporary role-revealing debugger endpoints outside production | Enables local testing/logging while avoiding accidental spectator/private-role exposure | 2026-11-28 | `server/api/routes/debug.js`, `server/index.js` |
 | Use independent agent memory and a shared, server-validated tool registry | Keeps private observations isolated while enforcing identical tool interfaces and server-side limits | 2026-11-29 | `server/agents/` |
 | Schedule mock-agent reasoning from existing game EventBus events | Connects agents to game phases without embedding provider or UI concerns in the engine | 2026-11-29 | `server/agents/agentScheduler.js`, `server/agents/mockAgentMatchService.js` |
+| Integrate Ollama through a provider abstraction and bounded async inference queue | Keeps model-specific behavior isolated while retaining mock agents and server-validated tools | 2026-11-30 | `server/providers/`, `server/agents/llmAgent.js`, `server/agents/agentScheduler.js` |
 
 ## Known issues
 
@@ -269,9 +336,11 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 | Transcript search duplicated author in bracketed snippets | Low | Phase 4 | Fixed: message-only snippets use inline visual match highlighting |
 | Engine private-information lookup is not an authenticated player endpoint | Medium | Phase 3 / Phase 5 | Future agent/API layer must restrict access |
 | Final configuration/spectator UI and agent communication are not implemented | Informational | Phase 7 | Deferred by scope |
-| Phase 5 manual testing remains outstanding | Medium | Phase 5 | Awaiting user testing |
+| Phase 6 manual testing remains outstanding | Medium | Phase 6 | Awaiting user testing |
 | Silent agents deliberately make no tool calls | Informational | Phase 5 | A completely silent match cannot progress; configurable limits prevent runaway execution |
 | Mock-agent communication uses no public transcript in observations | Informational | Phase 5 / Phase 7 | Public communication is deferred to the later communication phase |
+| Ollama tool-call formatting and local-model behavior vary by model | Medium | Phase 6 | Automated mocked-provider tests pass; real Ollama behavior requires manual testing |
+| Phase 6 provider usage persistence requires status/persistence controls | Informational | Phase 6 | Live usage is in memory; repository APIs persist on explicit status synchronization |
 
 ## User testing log
 
@@ -282,12 +351,13 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 | 2026-11-28 | Phase 3 | Manual engine testing | User reported no errors; approved Phase 4 | User reiterated that approval is not a claim of being bug-free |
 | 2026-11-29 | Phase 4 | Manual persistence/debug UI testing | User reported completed | User approved proceeding to Phase 5 |
 | 2026-11-29 | Phase 4 | Evil quest action controls | Automated regression coverage passes; user approval recorded | Evil players can now choose Success or Fail in the debugger |
-| Pending | Phase 5 | Agent framework manual testing | Not yet confirmed | Awaiting user |
+| 2026-11-30 | Phase 5 | Agent framework manual testing | User reported completed | User approved proceeding to Phase 6 |
+| Pending | Phase 6 | Local AI integration manual testing | Not yet confirmed | Awaiting user |
 
 Only mark a manual test as passed after the user confirms it.
 
 ## Next authorised action
 
-Wait for the user to complete Phase 5 manual testing and explicitly approve Phase 6. Do not start Phase 6 automatically.
+Wait for the user to complete Phase 6 manual testing and explicitly approve Phase 7. Do not start Phase 7 automatically.
 
 **Important:** Completion of implementation and automated tests does not automatically mean completion of user testing.
