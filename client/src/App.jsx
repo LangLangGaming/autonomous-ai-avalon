@@ -40,7 +40,7 @@ function App() {
   const [replay, setReplay] = useState(null)
   const [mockMatch, setMockMatch] = useState(null)
   const [llmMatch, setLlmMatch] = useState(null)
-  const [modelName, setModelName] = useState('qwen3:8b')
+  const [modelName, setModelName] = useState('qwen2.5-coder:7b')
   const [playerCount, setPlayerCount] = useState(5)
   const [selectedPlayers, setSelectedPlayers] = useState([])
   const [targetId, setTargetId] = useState('')

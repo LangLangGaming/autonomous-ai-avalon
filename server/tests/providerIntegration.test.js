@@ -92,6 +92,36 @@ describe('Phase 6 local AI integration', () => {
     })
   })
 
+  it('normalizes a JSON tool call returned in Ollama message content', async () => {
+    const fetchImpl = async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: async () => ({
+        message: {
+          role: 'assistant',
+          content: '{"name":"submitVote","arguments":{"approve":true}}',
+        },
+        prompt_eval_count: 8,
+        eval_count: 4,
+        total_duration: 1_000_000,
+      }),
+      text: async () => '',
+    })
+    const provider = new OllamaProvider({
+      baseUrl: 'http://ollama.test/',
+      fetchImpl,
+    })
+    const result = await provider.generate(
+      [{ role: 'user', content: '{}' }],
+      [{ name: 'submitVote', description: 'Vote', inputSchema: { approve: 'boolean' } }],
+      { model: 'qwen2.5-coder:7b' },
+    )
+    expect(result.toolCalls).toEqual([
+      { name: 'submitVote', arguments: { approve: true } },
+    ])
+  })
+
   it('returns structured provider failures and timeouts', async () => {
     const provider = new OllamaProvider({
       fetchImpl: async () => ({

@@ -76,10 +76,7 @@ export class OllamaProvider extends ModelProvider {
     })
     const data = await response.json()
     const message = data.message ?? {}
-    const toolCalls = (message.tool_calls ?? []).map((toolCall) => ({
-      name: toolCall.function?.name,
-      arguments: toolCall.function?.arguments ?? {},
-    }))
+    const toolCalls = this.#normalizeToolCalls(message)
 
     return {
       content: typeof message.content === 'string' ? message.content : '',
@@ -94,6 +91,73 @@ export class OllamaProvider extends ModelProvider {
           : 0,
       },
       raw: data,
+    }
+  }
+
+  #normalizeToolCalls(message) {
+    const explicitCalls = Array.isArray(message.tool_calls)
+      ? message.tool_calls.map((toolCall) => ({
+          name: toolCall.function?.name ?? toolCall.name,
+          arguments: this.#normalizeArguments(
+            toolCall.function?.arguments ?? toolCall.arguments ?? {},
+          ),
+        }))
+      : []
+
+    if (explicitCalls.length > 0) {
+      return explicitCalls
+    }
+
+    if (typeof message.content !== 'string') return []
+    const content = message.content.trim()
+    if (!content) return []
+
+    const candidates = [content]
+    const fenced = content.match(/```(?:json)?\s*([\s\S]*?)```/i)
+    if (fenced?.[1]) candidates.push(fenced[1].trim())
+
+    const firstBrace = content.indexOf('{')
+    const lastBrace = content.lastIndexOf('}')
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      candidates.push(content.slice(firstBrace, lastBrace + 1))
+    }
+
+    for (const candidate of candidates) {
+      try {
+        const parsed = JSON.parse(candidate)
+        const parsedCalls = Array.isArray(parsed) ? parsed : [parsed]
+        const normalized = []
+        for (const parsedCall of parsedCalls) {
+          const functionCall = parsedCall?.function
+          const name =
+            functionCall?.name ??
+            parsedCall?.name ??
+            (typeof parsedCall?.tool === 'string' ? parsedCall.tool : null)
+          if (typeof name !== 'string' || name.trim().length === 0) continue
+          normalized.push({
+            name,
+            arguments: this.#normalizeArguments(
+              functionCall?.arguments ??
+              parsedCall?.arguments ??
+              parsedCall?.parameters ??
+              {},
+            ),
+          })
+        }
+        if (normalized.length > 0) return normalized
+      } catch {
+        // Ollama may return explanatory text instead of a tool call.
+      }
+    }
+    return []
+  }
+
+  #normalizeArguments(argumentsValue) {
+    if (typeof argumentsValue !== 'string') return argumentsValue ?? {}
+    try {
+      return JSON.parse(argumentsValue)
+    } catch {
+      return {}
     }
   }
 

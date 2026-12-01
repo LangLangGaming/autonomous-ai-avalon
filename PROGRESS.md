@@ -187,6 +187,7 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 **Implemented:**
 - Provider abstraction with normalized model generation and structured provider errors.
 - Ollama chat provider using `OLLAMA_BASE_URL` and `OLLAMA_TIMEOUT_MS`, with mocked-fetch test support.
+- Ollama response normalization for both native `tool_calls` arrays and JSON tool calls returned in `message.content`, including fenced JSON and string-encoded arguments.
 - Model registry with provider/model registration and per-agent assignments.
 - Bounded inference queue with configurable concurrency and queue limits.
 - Usage tracker for calls, prompt/completion/total tokens, duration, failures, and substitutions.
@@ -340,6 +341,7 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 | Silent agents deliberately make no tool calls | Informational | Phase 5 | A completely silent match cannot progress; configurable limits prevent runaway execution |
 | Mock-agent communication uses no public transcript in observations | Informational | Phase 5 / Phase 7 | Public communication is deferred to the later communication phase |
 | Ollama tool-call formatting and local-model behavior vary by model | Medium | Phase 6 | Automated mocked-provider tests pass; real Ollama behavior requires manual testing |
+| Ollama models may return JSON tool calls in message content | High | Phase 6 | Fixed: `OllamaProvider` now parses direct JSON, fenced JSON, and JSON embedded in content; live 5-player `qwen2.5-coder:7b` smoke test progressed through proposal/voting into quest actions |
 | Phase 6 provider usage persistence requires status/persistence controls | Informational | Phase 6 | Live usage is in memory; repository APIs persist on explicit status synchronization |
 
 ## User testing log
@@ -352,6 +354,7 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 | 2026-11-29 | Phase 4 | Manual persistence/debug UI testing | User reported completed | User approved proceeding to Phase 5 |
 | 2026-11-29 | Phase 4 | Evil quest action controls | Automated regression coverage passes; user approval recorded | Evil players can now choose Success or Fail in the debugger |
 | 2026-11-30 | Phase 5 | Agent framework manual testing | User reported completed | User approved proceeding to Phase 6 |
+| 2026-12-01 | Phase 6 | Ollama frozen-match diagnosis / live smoke test | Implementation fix verified | Real `qwen2.5-coder:7b` 5-player match advanced from team proposal through voting into quest actions; all five agents received observations and usage; final manual approval remains pending |
 | Pending | Phase 6 | Local AI integration manual testing | Not yet confirmed | Awaiting user |
 
 Only mark a manual test as passed after the user confirms it.
