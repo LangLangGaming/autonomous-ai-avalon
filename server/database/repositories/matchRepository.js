@@ -127,6 +127,22 @@ export class MatchRepository {
       }))
   }
 
+  deleteMatch(matchId) {
+    assertMatchId(matchId)
+    const result = this.database
+      .prepare('DELETE FROM matches WHERE id = ?')
+      .run(matchId)
+    return { deleted: result.changes > 0 }
+  }
+
+  clearMatches() {
+    const transaction = this.database.transaction(() => {
+      const result = this.database.prepare('DELETE FROM matches').run()
+      return result.changes
+    })
+    return { deleted: transaction.immediate() }
+  }
+
   getPublicMatch(matchId) {
     assertMatchId(matchId)
     const match = this.database
@@ -402,6 +418,41 @@ export class MatchRepository {
       WHERE match_id = ?
       ORDER BY id
     `).all(matchId)
+  }
+
+  getDebugExport(matchId) {
+    assertMatchId(matchId)
+    const match = this.getPublicMatch(matchId)
+    if (!match) return null
+
+    const snapshots = this.database.prepare(`
+      SELECT sequence, event_sequence AS eventSequence,
+             state_json AS stateJson, created_at AS createdAt
+      FROM match_snapshots
+      WHERE match_id = ?
+      ORDER BY sequence
+    `).all(matchId).map((snapshot) => ({
+      sequence: snapshot.sequence,
+      eventSequence: snapshot.eventSequence,
+      state: parseJson(snapshot.stateJson),
+      createdAt: snapshot.createdAt,
+    }))
+
+    return {
+      format: 'autonomous-ai-avalon-debug-export',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      match,
+      privateAssignments: this.getPrivateAssignments(matchId),
+      events: this.getEvents(matchId),
+      snapshots,
+      transcript: this.getTranscript(matchId),
+      provider: {
+        assignments: this.getProviderAssignments(matchId),
+        usage: this.getProviderUsage(matchId),
+        failures: this.getProviderFailures(matchId),
+      },
+    }
   }
 
   #insertSnapshot(matchId, sequence, eventSequence, state, createdAt) {

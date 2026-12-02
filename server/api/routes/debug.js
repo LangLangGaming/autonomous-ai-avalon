@@ -3,6 +3,7 @@ import { createDefaultConfiguration } from '../../configuration/presets.js'
 import { GameActionError } from '../../engine/actionValidator.js'
 import { MockAgentMatchService } from '../../agents/mockAgentMatchService.js'
 import { LlmAgentMatchService } from '../../agents/llmAgentMatchService.js'
+import { LLM_SYSTEM_PROMPT } from '../../agents/llmAgent.js'
 
 function sendError(response, error) {
   const status =
@@ -42,6 +43,7 @@ function serializeMockMatch(result, matchService) {
       silent: agent.silent,
       latestObservation: agent.memory.getLatest(),
       memoryEntries: agent.memory.getEntries(),
+      memoryUpdates: agent.memory.getMemoryUpdates(),
       privateInformation:
         result.engine.getPlayerPrivateInformation(agent.playerId),
     })),
@@ -80,6 +82,7 @@ export function createDebugRouter({
       match: matchService.getPublicMatch(result.matchId),
       state: result.engine.getPublicState(),
       status,
+      systemPrompt: LLM_SYSTEM_PROMPT,
       agents: result.agents.map((agent) => ({
         agentId: agent.agentId,
         playerId: agent.playerId,
@@ -87,6 +90,7 @@ export function createDebugRouter({
         silent: false,
         latestObservation: agent.memory.getLatest(),
         memoryEntries: agent.memory.getEntries(),
+        memoryUpdates: agent.memory.getMemoryUpdates(),
         privateInformation:
           result.engine.getPlayerPrivateInformation(agent.playerId),
         assignment: result.modelRegistry.getAssignment(agent.agentId),
@@ -191,6 +195,37 @@ export function createDebugRouter({
     response.json({ matches: matchService.listMatches() })
   })
 
+  router.delete('/matches', (_request, response) => {
+    for (const result of mockMatches.values()) result.scheduler.stop()
+    for (const result of llmMatches.values()) result.scheduler.stop()
+    mockMatches.clear()
+    llmMatches.clear()
+    const result = matchService.clearMatches()
+    response.json(result)
+  })
+
+  router.delete('/matches/:matchId', (request, response) => {
+    const mockResult = mockMatches.get(request.params.matchId)
+    if (mockResult) {
+      mockResult.scheduler.stop()
+      mockMatches.delete(request.params.matchId)
+    }
+    const llmResult = llmMatches.get(request.params.matchId)
+    if (llmResult) {
+      llmResult.scheduler.stop()
+      llmMatches.delete(request.params.matchId)
+    }
+    const result = matchService.deleteMatch(request.params.matchId)
+    if (!result.deleted) {
+      response.status(404).json({
+        error: `Unknown match ID: ${request.params.matchId}.`,
+        code: 'MATCH_NOT_FOUND',
+      })
+      return
+    }
+    response.json(result)
+  })
+
   router.post('/matches', (request, response) => {
     try {
       const playerCount = request.body?.playerCount ?? request.body?.configuration?.playerCount ?? 5
@@ -254,6 +289,41 @@ export function createDebugRouter({
     } catch (error) {
       sendError(response, error)
     }
+  })
+
+  router.get('/matches/:matchId/export', (request, response) => {
+    const matchId = request.params.matchId
+    const llmMatch = llmMatches.get(matchId)
+    const mockMatch = mockMatches.get(matchId)
+    if (llmMatch) llmMatchService.persistStatus?.(matchId)
+    let exported
+    try {
+      exported = repository.getDebugExport(matchId)
+    } catch (error) {
+      sendError(response, error)
+      return
+    }
+    if (!exported) {
+      response.status(404).json({
+        error: `Unknown match ID: ${matchId}.`,
+        code: 'MATCH_NOT_FOUND',
+      })
+      return
+    }
+
+    if (llmMatch) {
+      exported.liveAgentRuntime = serializeLlmMatch(llmMatch)
+    } else if (mockMatch) {
+      exported.liveAgentRuntime = serializeMockMatch(mockMatch, matchService)
+    } else {
+      exported.liveAgentRuntime = null
+    }
+    exported.debugOnly = true
+    exported.warning =
+      'This export may contain private role assignments, observations, and agent memory. Treat it as sensitive debug data.'
+
+    const safeMatchId = matchId.replace(/[^a-zA-Z0-9._-]/g, '_')
+    response.attachment(`avalon-match-${safeMatchId}-debug.json`).json(exported)
   })
 
   router.post('/matches/:matchId/actions', (request, response) => {

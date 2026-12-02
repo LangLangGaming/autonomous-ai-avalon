@@ -65,6 +65,7 @@ export class OllamaProvider extends ModelProvider {
               { type: this.#schemaType(type), description: String(type) },
             ]),
           ),
+          required: Object.keys(tool.inputSchema),
         },
       },
     }))
@@ -199,6 +200,7 @@ export class OllamaProvider extends ModelProvider {
     const description = String(type)
     if (description.includes('boolean')) return 'boolean'
     if (description.includes('array')) return 'array'
+    if (description.includes('number')) return 'number'
     if (description.includes('string')) return 'string'
     return 'string'
   }

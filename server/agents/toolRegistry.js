@@ -56,6 +56,17 @@ export class ToolRegistry {
         description: 'Submit the Assassin target after three successful quests.',
         inputSchema: { targetId: 'string' },
       },
+      {
+        name: 'updateMemory',
+        description:
+          'Save a private natural-language note for this agent with separate category, confidence, and evidence references.',
+        inputSchema: {
+          content: 'natural-language string',
+          category: 'short string category',
+          confidence: 'number from 0 to 1',
+          evidenceRefs: 'string array of public evidence references',
+        },
+      },
     ])
   }
 
@@ -138,6 +149,32 @@ export class ToolRegistry {
           toolCall.arguments.targetId,
         )
         break
+      case 'updateMemory': {
+        const args = toolCall.arguments
+        const allowedKeys = new Set([
+          'content',
+          'category',
+          'confidence',
+          'evidenceRefs',
+        ])
+        if (
+          !args ||
+          typeof args !== 'object' ||
+          Array.isArray(args) ||
+          Object.keys(args).some((key) => !allowedKeys.has(key))
+        ) {
+          throw new ToolExecutionError(
+            'INVALID_TOOL_ARGUMENT',
+            'Memory updates must contain only content, category, confidence, and evidenceRefs.',
+          )
+        }
+        try {
+          result = agent.memory.addMemoryUpdate(args)
+        } catch (error) {
+          throw new ToolExecutionError('INVALID_TOOL_ARGUMENT', error.message)
+        }
+        break
+      }
       default:
         throw new ToolExecutionError(
           'UNKNOWN_TOOL',

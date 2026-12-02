@@ -97,6 +97,27 @@ afterEach(() => {
 })
 
 describe('SQLite migrations and match repository', () => {
+  it('deletes one saved match and clears all saved matches', () => {
+    const harness = createHarness()
+    try {
+      harness.service.createMatch(harness.configuration, harness.playerIds, { id: 'delete-one' })
+      harness.service.createMatch(
+        harness.configuration,
+        harness.playerIds,
+        { id: 'delete-two' },
+      )
+
+      expect(harness.service.deleteMatch('delete-one')).toEqual({ deleted: true })
+      expect(harness.service.getPublicMatch('delete-one')).toBeNull()
+      expect(harness.service.listMatches()).toHaveLength(1)
+
+      expect(harness.service.clearMatches()).toEqual({ deleted: 1 })
+      expect(harness.service.listMatches()).toEqual([])
+    } finally {
+      harness.close()
+    }
+  })
+
   it('applies migrations idempotently and enables foreign keys and FTS5', () => {
     const harness = createHarness()
     try {
@@ -345,8 +366,29 @@ describe('SQLite migrations and match repository', () => {
 
       const replay = await request(app).get(`/api/debug/matches/${matchId}/replay`)
       expect(replay.status).toBe(409)
+      const exportResponse = await request(app)
+        .get(`/api/debug/matches/${matchId}/export`)
+      expect(exportResponse.status).toBe(200)
+      expect(exportResponse.headers['content-disposition']).toContain(
+        `avalon-match-${matchId}-debug.json`,
+      )
+      expect(exportResponse.body).toMatchObject({
+        format: 'autonomous-ai-avalon-debug-export',
+        debugOnly: true,
+        privateAssignments: expect.arrayContaining([
+          expect.objectContaining({ playerId: 'Player 1', role: expect.any(String) }),
+        ]),
+        provider: {
+          assignments: [],
+          usage: [],
+          failures: [],
+        },
+        liveAgentRuntime: null,
+      })
       const disabledApp = expressAppFor(harness, false)
       expect((await request(disabledApp).get('/api/debug/matches')).status).toBe(404)
+      expect((await request(disabledApp).get(`/api/debug/matches/${matchId}/export`)).status)
+        .toBe(404)
     } finally {
       harness.close()
     }

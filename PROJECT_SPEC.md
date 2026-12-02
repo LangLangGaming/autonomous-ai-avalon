@@ -455,6 +455,8 @@ Each agent has independent persistent memory containing:
 - Historical evidence references.
 - Changes in beliefs.
 
+Memory notes may be written in ordinary natural-language text. Store category, confidence, and evidence references as separate structured metadata; do not require memory content itself to be JSON. Agents should add concise private notes when new evidence changes their assessment, citing event sequence references where applicable. These notes are readable summaries, not a demand to expose hidden chain-of-thought. Keep machine-readable observations for model input and debugging; show the agent-authored notes as plain text in the monitor.
+
 Agents must never access another agent's private memory.
 
 ### Immediate observation
@@ -557,6 +559,7 @@ Tool permissions depend on role eligibility and game phase, not model identity.
 The server validates every call.
 
 Agents cannot directly modify game state or access another agent's private data.
+Memory updates write only to the calling agent's private memory and cannot alter observations or authoritative state.
 
 ---
 
@@ -902,7 +905,7 @@ Acceptance criteria:
 
 Stop after Phase 5.
 
-## PHASE 6 — LOCAL AI INTEGRATION
+##
 
 Implement:
 

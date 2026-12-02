@@ -148,6 +148,8 @@ The server agent framework is provider-independent and domain-level; it does not
 
 The framework supports 5–10 mock agents and allows them to remain silent. Each agent receives only its own private role view; private memories are not shared. Tool execution limits are enforced per agent and per match. Mock agents can propose teams, vote, submit quest actions, and submit the Assassin target, but no LLM/provider integration is included in this phase.
 
+Phase 6 adds an `updateMemory` tool for an agent to store concise natural-language notes in its own private memory as relevant evidence appears. Category, confidence, and evidence references are validated and stored separately from the note text. The tool cannot alter the agent's observations or game state. The LLM monitor displays these private notes as readable text; the structured observation sent to the model remains available for reliable game input and debugging.
+
 In the temporary development debugger, use **Run mock-agent match** to create a 5–10 player mock match. The **Mock-agent inspection** panel shows wake-ups, tool executions, cycle counts, private role views, latest observations, and stored observation counts. Use **Stop scheduler** to unsubscribe an active mock scheduler. These controls and private displays are debug-only and remain unavailable in production mode.
 
 ```js
@@ -191,10 +193,14 @@ const llmMatches = new LlmAgentMatchService({
 })
 const result = llmMatches.createMatch({
   playerCount: 5,
-  model: 'qwen3:8b',
+  model: 'qwen2.5-coder:7b',
 })
 ```
 
 The provider interface accepts tool definitions and returns normalized content, tool calls, and token/duration usage. Provider errors are recorded as structured status and persisted provider-failure records; they do not silently substitute another model.
 
+`server/agents/llmAgent.js` defines the `LLM_SYSTEM_PROMPT` sent as the system message on every inference request. The agent also receives a JSON observation containing its own private role information, public game state and events, plus shared tool definitions. The prompt describes what action is legal in each phase; `ToolRegistry` independently validates each returned action against the authoritative engine. The temporary match monitor's **View system prompt and agent instructions** disclosure shows the prompt and the other inputs.
+
 In the temporary debugger, use the **Local Ollama match** panel to enter an installed model name and start a match. The **Ollama match monitor** refreshes automatically and shows match phase, queue activity, per-agent request/token totals, and readable provider errors. Start Ollama before launching a match. The panel and private inspection details are debug-only.
+
+The **Saved matches** list includes a temporary **Download debug JSON** link. It exports persisted match configuration, private assignments, event/snapshot/transcript history, and provider records; if the match is still active, it also includes current agent observations and private memory. This debug export is sensitive and only available through the development-only debug API. It is not the Phase 8 experiment export.

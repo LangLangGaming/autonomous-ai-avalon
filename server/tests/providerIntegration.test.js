@@ -14,7 +14,7 @@ import { ModelProvider, ProviderError } from '../providers/providerInterface.js'
 import { ModelRegistry } from '../providers/modelRegistry.js'
 import { InferenceQueue } from '../providers/inferenceQueue.js'
 import { UsageTracker } from '../providers/usageTracker.js'
-import { LlmAgent } from '../agents/llmAgent.js'
+import { LLM_SYSTEM_PROMPT, LlmAgent } from '../agents/llmAgent.js'
 import { LlmAgentMatchService } from '../agents/llmAgentMatchService.js'
 import { ToolRegistry } from '../agents/toolRegistry.js'
 import { GAME_PHASES } from '../engine/rules.js'
@@ -108,6 +108,7 @@ describe('Phase 6 local AI integration', () => {
       }),
       text: async () => '',
     })
+
     const provider = new OllamaProvider({
       baseUrl: 'http://ollama.test/',
       fetchImpl,
@@ -120,6 +121,107 @@ describe('Phase 6 local AI integration', () => {
     expect(result.toolCalls).toEqual([
       { name: 'submitVote', arguments: { approve: true } },
     ])
+  })
+
+  it('generates and submits a natural-language memory update through Ollama tools', async () => {
+    const harness = createHarness()
+    try {
+      const configuration = createDefaultConfiguration(5)
+      harness.matchService.createMatch(
+        configuration,
+        ['P1', 'P2', 'P3', 'P4', 'P5'],
+        { id: 'ollama-memory-update' },
+      )
+      const engine = harness.matchService.getActiveEngine('ollama-memory-update')
+      const update = {
+        content: 'P3 changed their vote after the quest result, which may indicate uncertainty.',
+        category: 'suspicion',
+        confidence: 0.7,
+        evidenceRefs: ['event:14'],
+      }
+      let requestBody
+      const provider = new OllamaProvider({
+        baseUrl: 'http://ollama.test',
+        fetchImpl: async (_url, init) => {
+          requestBody = JSON.parse(init.body)
+          return {
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            json: async () => ({
+              message: {
+                role: 'assistant',
+                content: JSON.stringify({
+                  name: 'updateMemory',
+                  arguments: update,
+                }),
+              },
+              prompt_eval_count: 7,
+              eval_count: 9,
+              total_duration: 1_000_000,
+            }),
+            text: async () => '',
+          }
+        },
+      })
+      const queue = new InferenceQueue({ concurrency: 1 })
+      const tracker = new UsageTracker()
+      const agent = new LlmAgent({
+        agentId: 'memory-agent',
+        playerId: 'P1',
+        provider,
+        assignment: { provider: 'ollama', model: 'qwen2.5-coder:7b' },
+        inferenceQueue: queue,
+        usageTracker: tracker,
+      })
+      const registry = new ToolRegistry({ engine, agents: [agent] })
+      agent.toolDefinitions = registry.getDefinitions()
+      const toolCall = await agent.runCycle({
+        publicState: engine.getPublicState(),
+        privateInformation: engine.getPlayerPrivateInformation('P1'),
+        events: [],
+        publicTranscript: [],
+        privateMemory: [],
+      })
+
+      expect(registry.execute(agent.agentId, toolCall)).toMatchObject({
+        content: update.content,
+        metadata: {
+          category: update.category,
+          confidence: update.confidence,
+          evidenceRefs: update.evidenceRefs,
+        },
+      })
+      expect(agent.memory.getMemoryUpdates()).toHaveLength(1)
+      expect(agent.getStatus().memoryUpdates).toMatchObject([
+        {
+          content: update.content,
+          metadata: {
+            category: update.category,
+            confidence: update.confidence,
+            evidenceRefs: update.evidenceRefs,
+          },
+        },
+      ])
+      expect(requestBody.messages[0].content).toContain(
+        'During assassination, if privateInformation.merlinPlayerId is a player ID, target exactly that player.',
+      )
+      expect(requestBody.messages[0].content).toContain(
+        'When new relevant evidence appears, write a brief natural-language note',
+      )
+      const memoryTool = requestBody.tools.find(
+        (tool) => tool.function.name === 'updateMemory',
+      )
+      expect(memoryTool.function.parameters.required).toEqual([
+        'content',
+        'category',
+        'confidence',
+        'evidenceRefs',
+      ])
+      expect(memoryTool.function.parameters.properties.confidence.type).toBe('number')
+    } finally {
+      harness.close()
+    }
   })
 
   it('returns structured provider failures and timeouts', async () => {
@@ -209,8 +311,10 @@ describe('Phase 6 local AI integration', () => {
         { id: 'llm-tools' },
       )
       const engine = harness.matchService.getActiveEngine('llm-tools')
+      let receivedMessages
       const provider = new (class extends ModelProvider {
-        async generate() {
+        async generate(messages) {
+          receivedMessages = messages
           return {
             content: '',
             toolCalls: [{ name: 'submitVote', arguments: { approve: true } }],
@@ -246,6 +350,11 @@ describe('Phase 6 local AI integration', () => {
       })
       expect(toolRegistry.execute('llm-1', toolCall)).toEqual({ resolved: false })
       expect(tracker.getAgentStatus('llm-1').calls).toBe(1)
+      expect(receivedMessages[0]).toEqual({
+        role: 'system',
+        content: LLM_SYSTEM_PROMPT,
+      })
+      expect(LLM_SYSTEM_PROMPT).toContain('During team_voting')
     } finally {
       harness.close()
     }
@@ -288,6 +397,41 @@ describe('Phase 6 local AI integration', () => {
           }).createMatch({ playerCount: 5 }),
       )
       expect(mockResult.engine.getPublicState().phase).toBe(GAME_PHASES.FINISHED)
+    } finally {
+      harness.close()
+    }
+  })
+
+  it('keeps provider usage separated between matches for debug exports', () => {
+    const harness = createHarness()
+    try {
+      const provider = new (class extends ModelProvider {
+        async generate() {
+          return { content: '', toolCalls: [], usage: {} }
+        }
+      })()
+      const service = new LlmAgentMatchService({
+        matchService: harness.matchService,
+        modelRegistry: new ModelRegistry({ providers: { fake: provider } }),
+        inferenceQueue: new InferenceQueue({ concurrency: 1 }),
+      })
+      const first = service.createMatch({ id: 'usage-match-one', provider: 'fake', model: 'fake:1' })
+      const second = service.createMatch({ id: 'usage-match-two', provider: 'fake', model: 'fake:1' })
+      first.scheduler.stop()
+      second.scheduler.stop()
+      expect(first.usageTracker).not.toBe(second.usageTracker)
+
+      first.usageTracker.recordUsage('llm-agent-1', {
+        promptTokens: 10,
+        completionTokens: 4,
+      })
+      service.persistStatus(first.matchId)
+      service.persistStatus(second.matchId)
+
+      expect(harness.repository.getProviderUsage(first.matchId)).toMatchObject([
+        { agentId: 'llm-agent-1', callCount: 1, totalTokens: 14 },
+      ])
+      expect(harness.repository.getProviderUsage(second.matchId)).toEqual([])
     } finally {
       harness.close()
     }

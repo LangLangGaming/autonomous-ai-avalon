@@ -15,6 +15,7 @@ import {
   Send,
   ShieldAlert,
   Square,
+  Trash2,
 } from 'lucide-react'
 
 async function requestJson(path, options) {
@@ -58,6 +59,26 @@ function App() {
     const data = await requestJson('/api/debug/matches')
     setMatches(data.matches)
   }, [])
+
+  async function clearSavedMatches() {
+    if (!window.confirm('Clear all saved matches and stop all active debug agents?')) return
+    setBusy(true)
+    try {
+      await requestJson('/api/debug/matches', { method: 'DELETE' })
+      setMatches([])
+      setMatch(null)
+      setMockMatch(null)
+      setLlmMatch(null)
+      setReplay(null)
+      setAssignments([])
+      setEvents([])
+      setTranscript([])
+    } catch (cause) {
+      setError(cause.message)
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const refreshMatch = useCallback(async (matchId) => {
     if (!matchId) return
@@ -439,9 +460,17 @@ function App() {
             </Panel>
 
             <Panel title="Saved matches" icon={Archive}>
-              <button className="mb-3 text-xs text-cyan-300 hover:text-cyan-200" onClick={() => refreshMatches().catch((cause) => setError(cause.message))}>
-                <RefreshCw className="mr-1 inline h-3 w-3" /> Refresh list
-              </button>
+              <p className="mb-3 text-xs leading-5 text-amber-300">
+                Debug exports contain private roles and agent memory. Keep downloaded files private.
+              </p>
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <button className="text-xs text-cyan-300 hover:text-cyan-200" disabled={busy} onClick={() => refreshMatches().catch((cause) => setError(cause.message))}>
+                  <RefreshCw className="mr-1 inline h-3 w-3" /> Refresh list
+                </button>
+                <button className="small-button border-rose-900 text-rose-300" disabled={busy || matches.length === 0} onClick={clearSavedMatches}>
+                  <Trash2 className="mr-1 inline h-3 w-3" /> Clear saved matches
+                </button>
+              </div>
               <ul className="space-y-2">
                 {matches.map((item) => (
                   <li key={item.id}>
@@ -452,6 +481,12 @@ function App() {
                       <span className="block font-medium">{item.configuration.playerCount} players · {item.status}</span>
                       <span className="mt-1 block truncate text-xs text-slate-500">{item.id}</span>
                     </button>
+                    <a
+                      className="mt-1 inline-block px-3 text-xs text-cyan-300 hover:text-cyan-200"
+                      href={`/api/debug/matches/${encodeURIComponent(item.id)}/export`}
+                    >
+                      Download debug JSON
+                    </a>
                   </li>
                 ))}
                 {matches.length === 0 && <li className="text-sm text-slate-500">No persisted matches yet.</li>}
@@ -583,9 +618,29 @@ function App() {
                           ? 'Stopped'
                           : llmMatch.state?.phase === 'finished'
                             ? 'Finished'
-                            : 'Running'}
+                            : llmMatch.status?.retryPending
+                              ? 'Retrying'
+                              : 'Running'}
                       </span>
                     </div>
+
+                    {llmMatch.status?.retryPending && (
+                      <div className="mb-4 rounded-md border border-amber-900 bg-amber-950/40 p-3 text-xs text-amber-200">
+                        No legal agent action was produced. Retrying the current game phase in approximately{' '}
+                        {Math.ceil((llmMatch.status.retryInMs ?? 3000) / 1000)} seconds.
+                      </div>
+                    )}
+
+                    <details className="mb-4 rounded-md border border-slate-800 bg-slate-950 p-3 text-xs text-slate-400">
+                      <summary className="cursor-pointer text-slate-300">View system prompt and agent instructions</summary>
+                      <p className="mt-2 whitespace-pre-wrap leading-5">
+                        {llmMatch.systemPrompt}
+                      </p>
+                      <p className="mt-2 leading-5">
+                        Each request also includes the agent’s current public state, its own private role information,
+                        recent public events, and the shared validated tool definitions.
+                      </p>
+                    </details>
 
                     {llmMatch.status?.lastError && (
                       <div role="alert" className="mb-4 flex gap-2 rounded-md border border-rose-900 bg-rose-950/50 p-3 text-sm text-rose-200">
@@ -628,10 +683,41 @@ function App() {
                             </div>
                           )}
                           <details className="mt-3 text-xs text-slate-400">
-                            <summary className="cursor-pointer text-slate-300">View latest observation</summary>
-                            <pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-words rounded bg-slate-900 p-2">
-                              {JSON.stringify(agent.latestObservation, null, 2)}
-                            </pre>
+                            <summary className="cursor-pointer text-slate-300">View AI notes and observations</summary>
+                            <p className="mt-2 text-slate-500">
+                              Concise private notes written by this agent as new evidence appears; these are not full internal reasoning.
+                            </p>
+                            {agent.memoryUpdates?.length ? (
+                              <ol className="mt-2 max-h-52 space-y-2 overflow-auto">
+                                {[...agent.memoryUpdates].reverse().map((entry, index) => (
+                                  <li
+                                    key={`${entry.createdAt}-${index}`}
+                                    className="rounded bg-slate-900 p-2"
+                                  >
+                                    <p className="whitespace-pre-wrap break-words text-slate-200">
+                                      {entry.content}
+                                    </p>
+                                    <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-slate-500">
+                                      <span>{entry.metadata?.category}</span>
+                                      {Number.isFinite(entry.metadata?.confidence) && (
+                                        <span>
+                                          Confidence: {Math.round(entry.metadata.confidence * 100)}%
+                                        </span>
+                                      )}
+                                      {entry.metadata?.evidenceRefs?.length > 0 && (
+                                        <span>
+                                          Evidence: {entry.metadata.evidenceRefs.join(', ')}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </li>
+                                ))}
+                              </ol>
+                            ) : (
+                              <p className="mt-2 rounded bg-slate-900 p-2 text-slate-500">
+                                No AI-authored notes yet. Notes appear as the agent records relevant new evidence.
+                              </p>
+                            )}
                           </details>
                         </div>
                       ))}

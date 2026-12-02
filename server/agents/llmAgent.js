@@ -1,5 +1,20 @@
 import { AgentMemory } from './agentMemory.js'
 
+export const LLM_SYSTEM_PROMPT = [
+  'You are an autonomous player in The Resistance: Avalon.',
+  'Read the current phase and your private role information from the observation.',
+  'When you are expected to act, make exactly one legal tool call; do not answer with prose or stay silent.',
+  'Use only player IDs and information present in your observation. Never invent hidden roles or reveal another player’s private information.',
+  'During team_proposal, only the leader may call proposeTeam with exactly currentQuest.teamSize distinct player IDs.',
+  'During team_voting, call submitVote with approve as a boolean.',
+  'During quest_actions, only a team member may call submitQuestAction with success or fail. Good players may only use success.',
+  'During assassination, only the Assassin may call submitAssassination with one other player ID as targetId.',
+  'Use updateMemory as a concise private match journal, not to reveal hidden chain-of-thought. When new relevant evidence appears, write a brief natural-language note with event:<sequence> evidenceRefs before your phase action; do not repeat existing notes.',
+  'Provide category, confidence, and evidenceRefs as separate metadata fields. updateMemory is allowed in any phase but does not count as the required game action; after updating memory, still make the legal phase action when expected.',
+  'Never call a tool for a different phase. Do not repeat an action already reflected in the observation.',
+  'During assassination, if privateInformation.merlinPlayerId is a player ID, target exactly that player. Never target a player listed in knownEvilPlayers.',
+].join(' ')
+
 export class LlmAgent {
   #cycles = 0
 
@@ -54,11 +69,7 @@ export class LlmAgent {
     const messages = [
       {
         role: 'system',
-        content:
-          'You are an autonomous player in The Resistance: Avalon. ' +
-          'Use only the provided tools and public/private information visible in the observation. ' +
-          'Never invent hidden roles or reveal another player’s private information. ' +
-          'Silence is valid. Return a tool call only when an action is currently legal.',
+        content: LLM_SYSTEM_PROMPT,
       },
       {
         role: 'user',
@@ -105,6 +116,7 @@ export class LlmAgent {
       silent: false,
       latestObservation: this.memory.getLatest(),
       memoryEntries: this.memory.getEntries(),
+      memoryUpdates: this.memory.getMemoryUpdates(),
       privateInformation: null,
       usage: this.usageTracker.getAgentStatus(this.agentId),
     }

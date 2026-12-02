@@ -192,6 +192,15 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 - Bounded inference queue with configurable concurrency and queue limits.
 - Usage tracker for calls, prompt/completion/total tokens, duration, failures, and substitutions.
 - `LlmAgent` adapter that uses private/public observations and the existing shared tool definitions.
+- Phase 6 `updateMemory` tool writes free-form natural-language notes to only the calling agent's private memory, keeping category, confidence, and evidence references in validated metadata.
+- Agents receive their own prior memory updates in subsequent observations; observation and authoritative game state remain read-only through this tool.
+- The LLM monitor presents AI-authored private notes in readable natural language, with category, confidence, and evidence references shown separately; structured observations remain available to the model and debug export.
+- Prompt guidance requests concise notes when new evidence appears and directs the Assassin to target its provided `merlinPlayerId`, never a known Evil teammate.
+- Temporary per-match debug JSON export includes persisted snapshots/events/transcript, private assignments and provider records, plus live agent observations/memory when available.
+- Default provider usage trackers and model assignment snapshots are scoped per match so separate match exports do not blend their diagnostics.
+- Explicit phase-specific `LLM_SYSTEM_PROMPT` explaining when and how to use each validated game tool.
+- Serialized asynchronous scheduler wake-ups, with per-proposal/per-quest tracking of successfully submitted actions to prevent duplicate action errors.
+- Debug monitor disclosure of the actual system prompt and a summary of the per-request observation/tool inputs.
 - `LlmAgentMatchService` integration with the existing `MatchService`, `EventBus`, and asynchronous scheduler.
 - Existing mock-agent matches remain available and unchanged.
 - SQLite provider migration and repository APIs for provider assignments, usage, and failures.
@@ -206,18 +215,24 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 - `server/providers/inferenceQueue.js`
 - `server/providers/usageTracker.js`
 - `server/agents/llmAgent.js`
+- `server/agents/agentMemory.js`
+- `server/agents/observationBuilder.js`
+- `server/agents/toolRegistry.js`
 - `server/agents/llmAgentMatchService.js`
 - `server/agents/agentScheduler.js`
 - `server/api/routes/debug.js`
-- `server/database/migrations/002_provider_usage.sql`
 - `server/database/repositories/matchRepository.js`
+- `server/database/migrations/002_provider_usage.sql`
 - `server/tests/providerIntegration.test.js`
+- `server/tests/agentFramework.test.js`
 - `server/tests/persistence.test.js`
+- `client/src/App.jsx`
+- `PROJECT_SPEC.md`
 - `.env.example`
 - `README.md`
 - `PROGRESS.md`
 
-**Automated verification:** `npm test` — 6 test files passed, 66 tests passed, 0 failed.
+**Automated verification:** `npm test` — 6 test files passed, 74 tests passed, 0 failed.
 
 **Build:** `npm run build` — passed.
 
@@ -235,10 +250,15 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 - Confirm mock-agent matches still finish for 5–10 players.
 - Confirm provider assignments and usage survive a server restart as persisted records.
 - Confirm provider/private/debug data is still absent from public spectator or replay payloads.
+- Download a debug JSON export for an LLM match; confirm match history, assignments, provider status, and active observations/memory are present, and keep the sensitive file private.
+- Ask an LLM agent to save a free-form English memory note; verify note text and category/confidence/evidence metadata remain separate and only that agent's later observation includes the note.
+- Submit malformed memory arguments and extra game-state fields; confirm they are rejected without changing game state or another agent's memory.
 
 **User manual test results:** Not yet confirmed.
 
 **Known limitations / incomplete work:**
+- Phase 5 stored isolated observations but did not expose an update-memory content API; this Phase 6 refinement adds private natural-language notes without replacing observation storage.
+- Debug JSON exports deliberately include private roles and agent observations for local diagnosis; do not share these files publicly.
 - Phase 6 provides domain-level and debug-route LLM matching; it does not implement the final model-assignment spectator UI or dynamic conversation.
 - Real Ollama inference accuracy and model tool-call formatting depend on the selected model and Ollama version.
 - Provider usage is persisted when the Phase 6 status/persistence controls run; live usage telemetry is in-memory until explicitly persisted.
@@ -342,6 +362,11 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 | Mock-agent communication uses no public transcript in observations | Informational | Phase 5 / Phase 7 | Public communication is deferred to the later communication phase |
 | Ollama tool-call formatting and local-model behavior vary by model | Medium | Phase 6 | Automated mocked-provider tests pass; real Ollama behavior requires manual testing |
 | Ollama models may return JSON tool calls in message content | High | Phase 6 | Fixed: `OllamaProvider` now parses direct JSON, fenced JSON, and JSON embedded in content; live 5-player `qwen2.5-coder:7b` smoke test progressed through proposal/voting into quest actions |
+| Assassin selected a known Evil teammate despite receiving Merlin's exact identity | Medium | Phase 6 | Supplied debug export confirms Agent 3 knew Agent 5 was Merlin but targeted Agent 4, its known Evil teammate; prompt guidance now explicitly prioritizes the provided Merlin identity. Verify with a real Ollama match |
+| Random LLM match freezes after a silent, malformed, or invalid response | High | Phase 6 | Fixed: the agent scheduler retries the current phase every 3 seconds when no legal tool call executes; retry state is reported to the UI |
+| Concurrent scheduler wake-ups can duplicate actions and submit stale phase actions | High | Phase 6 | Fixed: async processing is serialized; successfully submitted votes and quest actions are tracked per current proposal/quest |
+| System prompt was not visible from the debugger and gave limited phase guidance | Medium | Phase 6 | Fixed: phase-specific prompt is exposed in the LLM monitor disclosure; requests include the prompt, each agent's observation, and shared validated tools |
+| Saved match list becomes too long | Low | Phase 4 / Phase 6 | Fixed: the temporary debugger now provides a confirmed clear-all action that stops active agents and deletes all persisted match records |
 | Phase 6 provider usage persistence requires status/persistence controls | Informational | Phase 6 | Live usage is in memory; repository APIs persist on explicit status synchronization |
 
 ## User testing log
@@ -355,6 +380,10 @@ Statuses: Not started / In progress / Implemented / Awaiting user testing / Pass
 | 2026-11-29 | Phase 4 | Evil quest action controls | Automated regression coverage passes; user approval recorded | Evil players can now choose Success or Fail in the debugger |
 | 2026-11-30 | Phase 5 | Agent framework manual testing | User reported completed | User approved proceeding to Phase 6 |
 | 2026-12-01 | Phase 6 | Ollama frozen-match diagnosis / live smoke test | Implementation fix verified | Real `qwen2.5-coder:7b` 5-player match advanced from team proposal through voting into quest actions; all five agents received observations and usage; final manual approval remains pending |
+| 2026-12-01 | Phase 6 | Random freeze diagnosis and retry recovery | Automated verification passed | Queue limit is not the cause; silent, malformed, or invalid agent responses can leave a phase without a legal tool action, now retried every 3 seconds |
+| 2026-12-01 | Phase 4 / Phase 6 | Saved-match clearing | Automated verification passed | Debug UI and API can stop active agents and delete individual or all persisted matches |
+| 2026-12-02 | Phase 6 | Duplicate/stale agent action diagnosis and system prompt visibility | Automated verification passed | Serialized async scheduler wake-ups; successful vote/quest submissions are tracked to prevent repeats; phase-specific system prompt is now visible in the debugger |
+| 2026-12-02 | Phase 6 | Agent notes readability and failed assassination diagnosis | Automated verification passed: 74 tests, client build, and diff check | Export shows the Assassin recorded Merlin's identity but targeted its known Evil teammate; monitor now displays private AI notes as plain text and the prompt directs the Assassin to target the known Merlin. Real Ollama behavior and user manual testing remain unconfirmed |
 | Pending | Phase 6 | Local AI integration manual testing | Not yet confirmed | Awaiting user |
 
 Only mark a manual test as passed after the user confirms it.

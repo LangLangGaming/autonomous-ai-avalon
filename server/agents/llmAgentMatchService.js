@@ -30,7 +30,9 @@ export class LlmAgentMatchService {
         concurrency: Number(process.env.INFERENCE_CONCURRENCY || 2),
         maxQueue: 100,
       })
-    this.usageTracker = usageTracker ?? new UsageTracker()
+    this.usageTracker = usageTracker ?? null
+    this.usageTrackers = new Map()
+    this.assignmentsByMatch = new Map()
     this.maxCyclesPerAgent = maxCyclesPerAgent
   }
 
@@ -39,7 +41,7 @@ export class LlmAgentMatchService {
     configuration = createDefaultConfiguration(playerCount),
     playerIds,
     assignments,
-    model = 'qwen3:8b',
+    model = 'qwen2.5-coder:7b',
     provider = 'ollama',
     id,
   } = {}) {
@@ -49,6 +51,10 @@ export class LlmAgentMatchService {
     )
     const match = this.matchService.createMatch(configuration, ids, id ? { id } : {})
     const engine = this.matchService.getActiveEngine(match.id)
+    const usageTracker = this.usageTracker ?? new UsageTracker()
+    this.usageTrackers.set(match.id, usageTracker)
+    const matchAssignments = {}
+    this.assignmentsByMatch.set(match.id, matchAssignments)
     const agents = ids.map((playerId, index) => {
       const agentId = `llm-agent-${index + 1}`
       const assignment =
@@ -65,7 +71,7 @@ export class LlmAgentMatchService {
         provider: resolved.provider,
         assignment: resolved.assignment,
         inferenceQueue: this.inferenceQueue,
-        usageTracker: this.usageTracker,
+        usageTracker,
         maxCycles: this.maxCyclesPerAgent,
       })
     })
@@ -78,6 +84,7 @@ export class LlmAgentMatchService {
     for (const agent of agents) {
       agent.toolDefinitions = toolRegistry.getDefinitions()
       const assignment = this.modelRegistry.getAssignment(agent.agentId)
+      matchAssignments[agent.agentId] = structuredClone(assignment)
       this.matchService.repository?.saveProviderAssignment?.(match.id, {
         agentId: agent.agentId,
         playerId: agent.playerId,
@@ -103,15 +110,18 @@ export class LlmAgentMatchService {
       engine,
       modelRegistry: this.modelRegistry,
       inferenceQueue: this.inferenceQueue,
-      usageTracker: this.usageTracker,
+      usageTracker,
     }
   }
 
   persistStatus(matchId) {
+    const usageTracker = this.usageTrackers.get(matchId)
+    const assignments = this.assignmentsByMatch.get(matchId) ?? {}
+    if (!usageTracker) return
     for (const [agentId, entry] of Object.entries(
-      this.usageTracker.getStatus().byAgent,
+      usageTracker.getStatus().byAgent,
     )) {
-      const assignment = this.modelRegistry.assignments.get(agentId)
+      const assignment = assignments[agentId]
       if (!assignment) continue
       this.matchService.repository?.saveProviderUsage?.(matchId, {
         agentId,

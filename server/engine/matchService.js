@@ -62,4 +62,20 @@ export class MatchService {
   listMatches() {
     return this.repository.listMatches()
   }
+
+  deleteMatch(matchId) {
+    this.#activeMatches.delete(matchId)
+    if (typeof this.repository.deleteMatch === 'function') {
+      return this.repository.deleteMatch(matchId)
+    }
+    throw new Error('Match repository does not support match deletion.')
+  }
+
+  clearMatches() {
+    this.#activeMatches.clear()
+    if (typeof this.repository.clearMatches === 'function') {
+      return this.repository.clearMatches()
+    }
+    throw new Error('Match repository does not support clearing matches.')
+  }
 }

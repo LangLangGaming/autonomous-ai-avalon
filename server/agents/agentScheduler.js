@@ -4,6 +4,7 @@ import { ObservationBuilder } from './observationBuilder.js'
 export class AgentScheduler {
   #queue = []
   #processing = false
+  #retryTimer = null
 
   constructor({
     engine,
@@ -35,11 +36,12 @@ export class AgentScheduler {
     this.agentsByPlayerId = new Map(
       agents.map((agent) => [agent.playerId, agent]),
     )
-    this.attemptedVotes = new Set()
-    this.attemptedQuestActions = new Set()
-    this.lastProposalKey = null
-    this.lastQuestKey = null
+    this.submittedVotes = new Set()
+    this.submittedQuestActions = new Set()
+    this.currentProposalKey = null
+    this.currentQuestKey = null
     this.lastError = null
+    this.retryScheduledAt = null
     this.wakeCount = 0
     this.stopped = false
     this.unsubscribe = eventBus.subscribe((envelope) => {
@@ -50,23 +52,58 @@ export class AgentScheduler {
 
   start() {
     this.wakeCount += 1
-    if (this.#usesAsyncAgents()) {
-      void this.#processPhaseAsync()
-    } else {
+    if (!this.#usesAsyncAgents()) {
       this.#processPhase()
+      return
     }
+    this.#queue.push({ type: 'scheduler.started' })
+    this.#drain()
   }
 
   stop() {
     this.stopped = true
+    this.retryScheduledAt = null
+    if (this.#retryTimer) {
+      clearTimeout(this.#retryTimer)
+      this.#retryTimer = null
+    }
     if (this.unsubscribe) this.unsubscribe()
     this.unsubscribe = null
+  }
+
+  #scheduleRetry() {
+    if (this.stopped || this.#retryTimer) return
+    this.retryScheduledAt = Date.now()
+    this.lastError = this.lastError ?? new Error('No legal tool call was executed; retrying the current phase.')
+    if (!this.lastError.code) this.lastError.code = 'AGENT_RETRY_PENDING'
+    this.#retryTimer = setTimeout(() => {
+      this.#retryTimer = null
+      this.retryScheduledAt = null
+      if (this.stopped) return
+      if (!this.#usesAsyncAgents()) {
+        this.#processPhase()
+        return
+      }
+      this.#queue.push({ type: 'scheduler.retry' })
+      this.#drain()
+    }, 3000)
+  }
+
+  #clearRetry() {
+    if (!this.#retryTimer) return
+    clearTimeout(this.#retryTimer)
+    this.#retryTimer = null
+    this.retryScheduledAt = null
   }
 
   getStatus() {
     return {
       wakeCount: this.wakeCount,
       stopped: this.stopped,
+      retryPending: Boolean(this.#retryTimer),
+      retryInMs: this.retryScheduledAt
+        ? Math.max(0, 3000 - (Date.now() - this.retryScheduledAt))
+        : 0,
       lastError: this.lastError
         ? { code: this.lastError.code ?? null, message: this.lastError.message }
         : null,
@@ -129,9 +166,11 @@ export class AgentScheduler {
     try {
       const observation = this.#observe(agent)
       const toolCall = await agent.runCycle(observation)
-      if (!toolCall) return false
+      if (!toolCall) return null
       this.toolRegistry.execute(agent.agentId, toolCall)
-      return true
+      this.#clearRetry()
+      this.lastError = null
+      return toolCall.name
     } catch (error) {
       this.lastError = error
       return false
@@ -146,8 +185,12 @@ export class AgentScheduler {
 
       if (state.phase === GAME_PHASES.TEAM_PROPOSAL) {
         const leader = this.agentsByPlayerId.get(state.leaderId)
-        if (!leader) return
+        if (!leader) {
+          this.#scheduleRetry()
+          return
+        }
         if (await this.#runAgentAsync(leader)) continue
+        this.#scheduleRetry()
         return
       }
 
@@ -157,19 +200,22 @@ export class AgentScheduler {
           state.proposedTeam.leaderId,
           ...state.proposedTeam.playerIds,
         ].join('|')
-        if (proposalKey !== this.lastProposalKey) {
-          this.lastProposalKey = proposalKey
-          this.attemptedVotes = new Set()
+        if (proposalKey !== this.currentProposalKey) {
+          this.currentProposalKey = proposalKey
+          this.submittedVotes.clear()
         }
-
         let acted = false
         for (const agent of this.agents) {
-          if (this.attemptedVotes.has(agent.playerId)) continue
-          this.attemptedVotes.add(agent.playerId)
-          acted = await this.#runAgentAsync(agent) || acted
+          if (this.submittedVotes.has(agent.playerId)) continue
+          const toolName = await this.#runAgentAsync(agent)
+          if (toolName === 'submitVote') this.submittedVotes.add(agent.playerId)
+          acted = Boolean(toolName) || acted
           if (this.engine.getPublicState().phase !== GAME_PHASES.TEAM_VOTING) break
         }
-        if (!acted) return
+        if (!acted) {
+          this.#scheduleRetry()
+          return
+        }
         continue
       }
 
@@ -178,22 +224,27 @@ export class AgentScheduler {
           state.questNumber,
           ...state.proposedTeam.playerIds,
         ].join('|')
-        if (questKey !== this.lastQuestKey) {
-          this.lastQuestKey = questKey
-          this.attemptedQuestActions = new Set()
+        if (questKey !== this.currentQuestKey) {
+          this.currentQuestKey = questKey
+          this.submittedQuestActions.clear()
         }
-
         let acted = false
         for (const playerId of state.proposedTeam.playerIds) {
-          if (this.attemptedQuestActions.has(playerId)) continue
-          this.attemptedQuestActions.add(playerId)
+          if (this.submittedQuestActions.has(playerId)) continue
           const agent = this.agentsByPlayerId.get(playerId)
           if (agent) {
-            acted = await this.#runAgentAsync(agent) || acted
+            const toolName = await this.#runAgentAsync(agent)
+            if (toolName === 'submitQuestAction') {
+              this.submittedQuestActions.add(playerId)
+            }
+            acted = Boolean(toolName) || acted
           }
           if (this.engine.getPublicState().phase !== GAME_PHASES.QUEST_ACTIONS) break
         }
-        if (!acted) return
+        if (!acted) {
+          this.#scheduleRetry()
+          return
+        }
         continue
       }
 
@@ -202,7 +253,10 @@ export class AgentScheduler {
           const information = this.engine.getPlayerPrivateInformation(agent.playerId)
           return information.role === 'assassin'
         })
-        if (assassin) await this.#runAgentAsync(assassin)
+        if (assassin) {
+          if (await this.#runAgentAsync(assassin)) continue
+        }
+        this.#scheduleRetry()
         return
       }
 
@@ -222,6 +276,7 @@ export class AgentScheduler {
       privateInformation,
       events,
       publicTranscript: [],
+      privateMemory: agent.memory.getMemoryUpdates(),
     })
     return {
       ...observation,
@@ -234,9 +289,11 @@ export class AgentScheduler {
     try {
       const observation = this.#observe(agent)
       toolCall = agent.runCycle(observation)
-      if (!toolCall) return false
+      if (!toolCall) return null
       this.toolRegistry.execute(agent.agentId, toolCall)
-      return true
+      this.#clearRetry()
+      this.lastError = null
+      return toolCall.name
     } catch (error) {
       this.lastError = error
       return false
@@ -251,8 +308,12 @@ export class AgentScheduler {
 
       if (state.phase === GAME_PHASES.TEAM_PROPOSAL) {
         const leader = this.agentsByPlayerId.get(state.leaderId)
-        if (!leader) return
+        if (!leader) {
+          this.#scheduleRetry()
+          return
+        }
         if (this.#runAgent(leader)) continue
+        this.#scheduleRetry()
         return
       }
 
@@ -262,19 +323,22 @@ export class AgentScheduler {
           state.proposedTeam.leaderId,
           ...state.proposedTeam.playerIds,
         ].join('|')
-        if (proposalKey !== this.lastProposalKey) {
-          this.lastProposalKey = proposalKey
-          this.attemptedVotes = new Set()
+        if (proposalKey !== this.currentProposalKey) {
+          this.currentProposalKey = proposalKey
+          this.submittedVotes.clear()
         }
-
         let acted = false
         for (const agent of this.agents) {
-          if (this.attemptedVotes.has(agent.playerId)) continue
-          this.attemptedVotes.add(agent.playerId)
-          acted = this.#runAgent(agent) || acted
+          if (this.submittedVotes.has(agent.playerId)) continue
+          const toolName = this.#runAgent(agent)
+          if (toolName === 'submitVote') this.submittedVotes.add(agent.playerId)
+          acted = Boolean(toolName) || acted
           if (this.engine.getPublicState().phase !== GAME_PHASES.TEAM_VOTING) break
         }
-        if (!acted) return
+        if (!acted) {
+          this.#scheduleRetry()
+          return
+        }
         continue
       }
 
@@ -283,22 +347,27 @@ export class AgentScheduler {
           state.questNumber,
           ...state.proposedTeam.playerIds,
         ].join('|')
-        if (questKey !== this.lastQuestKey) {
-          this.lastQuestKey = questKey
-          this.attemptedQuestActions = new Set()
+        if (questKey !== this.currentQuestKey) {
+          this.currentQuestKey = questKey
+          this.submittedQuestActions.clear()
         }
-
         let acted = false
         for (const playerId of state.proposedTeam.playerIds) {
-          if (this.attemptedQuestActions.has(playerId)) continue
-          this.attemptedQuestActions.add(playerId)
+          if (this.submittedQuestActions.has(playerId)) continue
           const agent = this.agentsByPlayerId.get(playerId)
           if (agent) {
-            acted = this.#runAgent(agent) || acted
+            const toolName = this.#runAgent(agent)
+            if (toolName === 'submitQuestAction') {
+              this.submittedQuestActions.add(playerId)
+            }
+            acted = Boolean(toolName) || acted
           }
           if (this.engine.getPublicState().phase !== GAME_PHASES.QUEST_ACTIONS) break
         }
-        if (!acted) return
+        if (!acted) {
+          this.#scheduleRetry()
+          return
+        }
         continue
       }
 
